@@ -953,7 +953,7 @@ Expr_t *assign(void) {
 		assignExpr->rhs = rhs;
 		// COMPTIME_ERROR("PARSER", "Invalid assignment target");
 		// exit(EXIT_FAILURE);
-		return rhs;
+		return (Expr_t *)assignExpr;
 	}
 
 	return expr;
