@@ -5,6 +5,11 @@
 #include <string.h>
 #include <getopt.h>
 
+#define COMPTIME_ERROR(errType, fmt, ...) { \
+	fprintf(stderr, "%s: " fmt "\n", errType, ##__VA_ARGS__); \
+	exit(EXIT_FAILURE); \
+}
+
 // ======
 // common.h
 size_t len;
@@ -53,13 +58,19 @@ typedef enum {
 	TOKEN_CLOSE_BRACE,
 	TOKEN_SEMICOLON,
 	TOKEN_COMMA,
+	TOKEN_EQUAL,
+	TOKEN_MODULO,
 	TOKEN_RETURN,
+	TOKEN_IF,
 	TOKEN_NUM,
 	TOKEN_IDENTIFIER,
 	TOKEN_PLUS,
 	TOKEN_MINUS,
 	TOKEN_STAR,
 	TOKEN_SLASH,
+	TOKEN_BANG,
+	TOKEN_BITWISE_NOT,
+	TOKEN_STRING,
 	TOKEN_TERMINAL
 } TokenType_e;
 
@@ -189,6 +200,7 @@ bool check(char c) {
 }
 
 // --- character classification ---
+// TODO: assuming linux style newlines only? maybe add a normalization step based on system?
 bool isWhitespace(void) {
 	if (*scanner.curr == '\n') {
 		scanner.line++;
@@ -197,6 +209,10 @@ bool isWhitespace(void) {
 	return *scanner.curr == ' '  ||
 		   *scanner.curr == '\r' ||
 		   *scanner.curr == '\t';
+}
+
+bool isNewline(void) {
+	return *scanner.curr == '\n';
 }
 
 bool isNumeric(const char *c) {
@@ -229,6 +245,10 @@ bool isSLComment(void) {
 }
 
 void skipComment(void) {
+	/**
+		Never added support for multi-line comments because this is never used at this point in time
+		Current input to lexer is preprocessed C code
+	 */
 	if (isSLComment()) {
 		while (!isAtEnd() && !check('\n')) {
 			advance();
@@ -274,6 +294,20 @@ Token_t checkKeyword(const char *suffix, const char *start, TokenType_e type) {
 	return makeToken(TOKEN_IDENTIFIER);
 }
 
+Token_t string(void) {
+	advance();
+	while (peek() != '"') {
+		if (isNewline()) {
+			COMPTIME_ERROR("LEXER", "Unterminated string");
+			exit(EXIT_FAILURE);
+		}
+		advance();
+	}
+	advance();
+
+	return makeToken(TOKEN_STRING);
+}
+
 // --- lexer entry points ---
 Token_t nextToken(void) {
 	/**
@@ -306,7 +340,13 @@ Token_t nextToken(void) {
 		return makeToken(TOKEN_NUM);
 	}
 	switch(*scanner.start) {
+		case '"': {
+			return string();
+		}
 		case 'i': {
+			if (peek() == 'f') {
+				return checkKeyword("f", scanner.curr + 1, TOKEN_IF);
+			}
 			return checkKeyword("nt", scanner.curr + 1, TOKEN_TYPE_INT);
 		}
 		case 'r': {
@@ -354,6 +394,18 @@ Token_t nextToken(void) {
 		case '*': {
 			advance();
 			return makeToken(TOKEN_STAR);
+		}
+		case '=': {
+			advance();
+			return makeToken(TOKEN_EQUAL);
+		}
+		case '!': {
+			advance();
+			return makeToken(TOKEN_BANG);
+		}
+		case '~': {
+			advance();
+			return makeToken(TOKEN_BITWISE_NOT);
 		}
 		default: {
 			if (isAlphaNum(scanner.start)) {
@@ -510,9 +562,12 @@ void compile2(const char *pp, char *assembly) {
 	bool lexrc = lex(src);
 	bool parserc = parse();
 	free(src);
-	teardown();
+	teardown();  // TODO: free AST nodes
 	if (ONLY_LEX) {
 		lexrc ? exit(EXIT_SUCCESS) : exit(EXIT_FAILURE);
+	}
+	if (ONLY_PARSE) {
+		parserc ? exit(EXIT_SUCCESS) : exit(EXIT_FAILURE);
 	}
 }
 
@@ -553,7 +608,22 @@ void assemble(const char *assembly, char *binary) {
 		<blockStmt> ::= (<statement>)+ ;
 		<returnStmt> ::= "return" <expr> ";" ;
 		<ifStmt> ::= "if" "(" <expr> ")" "{" <statement> "}" ["else" "{" <statement> "}"] ;
-		<expr> ::= NUMBER | STRING | BINOP | UNOP ;
+
+		<expr> ::= <assign> ;
+		<assign> ::= IDENTIFIER "=" <assign> | <logical_or> ;
+		<logical_or> ::= <logical_and> ("||" <logical_and>)* ;
+		<logical_and> ::= <equality> ("&&" <equality>)* ;
+		<equality> ::= <bitwise> (("==" | "!=") <bitwise>)* ;
+		<bitwise> ::= <comparison> (("&" | "|" | "^") <comparison>)* ;
+		<comparison> ::= <bitshift> ((">" | "<" | ">=" | "<=") <bitshift>)* ;
+		<bitshift> ::= <term> (("<<" | ">>") <term>)* ;
+		<term> ::= <factor> (("+" | "-") <factor>)* ;
+		<factor> ::= <unary> (("*" | "/" | "%") <unary>)* ;
+		<unary> ::= ("!" | "-" | "~") <unary> | <prefix> ;
+		<prefix> ::= ("++" | "--") (IDENTIFIER | <postfix>) | <postfix> ;
+		<postfix> ::= (IDENTIFIER | <call>) ("++" | "--") | <call> ;
+		<call> ::= <primary> ( "(" arguments? ")" ) | <primary> ;
+		<primary> ::= NUMBER | STRING ;
 
 */
 
@@ -575,10 +645,23 @@ typedef struct {
 
 typedef enum {
 	NUMBER,
+	IDENTIFIER,
 	STRING,
 	BINOP,
-	UNOP
+	UNOP,
+	ASSIGNMENT,
+	MEANINGLESS
 } ExprType_e;
+
+typedef enum {
+	PLUS,
+	MINUS,
+	MULTIPLY,
+	DIVIDE,
+	MODULO,
+	NOT,
+	BITWISE_NOT
+} Operator_e;
 
 typedef struct Expr_t Expr_t;
 typedef union {
@@ -591,6 +674,30 @@ struct Expr_t {
 	ExprType_e type;
 	Value_t val;
 };
+
+typedef struct {
+	Expr_t header;
+	Expr_t *target;
+	Expr_t *rhs;
+} AssignExpr_t;
+
+typedef struct {
+	Expr_t header;
+	Expr_t *L_op;
+	Operator_e op;
+	Expr_t *R_op;
+} BinaryExpr_t;
+
+typedef struct {
+	Expr_t header;
+	Operator_e op;
+	Expr_t *operand;
+} UnaryExpr_t;
+
+typedef struct {
+	Expr_t header;
+	const Token_t *identifier;
+} IdentifierExpr_t;
 
 typedef enum {
 	FUNC_DECL,
@@ -612,7 +719,7 @@ struct Stmt_t {
 
 typedef struct {
 	Stmt_t stmt;
-	Expr_t expr;
+	Expr_t *expr;
 } ReturnStmt_t;
 
 typedef struct {
@@ -622,7 +729,7 @@ typedef struct {
 
 typedef struct {
 	Stmt_t stmt;
-	Expr_t ifCond;
+	Expr_t *ifCond;
 	BlockStmt_t thenStmt;
 	BlockStmt_t elseStmt;
 } IfStmt_t;
@@ -727,6 +834,12 @@ ReturnStmt_t *newReturnStmt(void) {
 	return retStmt;	
 }
 
+Expr_t *newExpr(ExprType_e type) {
+	Expr_t *expr = (Expr_t *)malloc(sizeof(Expr_t));
+	expr->type = type;
+	return expr;
+}
+
 bool parserCheck(TokenType_e);
 void parserConsumeType(void);
 void parserConsume(TokenType_e type);
@@ -758,7 +871,7 @@ void body(StmtList_t *stmts) {
 	block(stmts);
 }
 
-Expr_t expression(void);
+Expr_t *expression(void);
 void varDecl(void);
 void block(StmtList_t *stmts) {
 	while (!parserCheck(TOKEN_CLOSE_BRACE)) {
@@ -777,6 +890,13 @@ void block(StmtList_t *stmts) {
 		}
 		else if (parserCheck(TOKEN_IF)) {
 			// todo: implement me :)
+			// (
+			// expr
+			// )
+			// {
+			// body
+			// }
+			// todo: implement else
 		}
 	}
 }
@@ -785,14 +905,165 @@ void varDecl(void) {
 	// TODO: Implement me :)
 }
 
+TokenType_e parserPeek(void);
 double makeDouble(void);
-Expr_t expression(void) {
-	Expr_t expr;
-	if (parserCheck(TOKEN_NUM)) {
-		expr.val.num = makeDouble();
-		parserConsume(TOKEN_NUM);
+// Expr_t *binOp(void);
+#define IS_OPERATOR(op) ( \
+	(op) == TOKEN_PLUS || (op) == TOKEN_MINUS || \
+	(op) == TOKEN_STAR || (op) == TOKEN_SLASH \
+)
+Expr_t *assign(void);
+Expr_t *expression(void) {
+	return assign();
+	// Expr_t expr;
+	// if (parserCheck(TOKEN_NUM) || parserCheck(TOKEN_IDENTIFIER)) {
+	// 	if (IS_OPERATOR(parserPeek())) {
+	// 		expr.type = BINOP; 
+	// 		expr.val.expr = binOp();
+	// 	} else if (parserCheck(TOKEN_NUM)) {
+	// 		expr.type = NUMBER;
+	// 		expr.val.num = makeDouble();
+	// 		parserConsume(TOKEN_NUM);
+	// 	} else {
+	// 		expr.type = IDENTIFIER;
+	// 		expr.val.str = (char *)parser.curr->start;
+	// 		parserConsume(TOKEN_IDENTIFIER);
+	// 	}
+	// } else {
+	// 	COMPTIME_ERROR("PARSER", "Expected NUM or IDENTIFIER token but parsed %d", parser.curr->type);
+	// 	exit(EXIT_FAILURE);
+	// }
+	// return expr;
+}
+
+// Expr_t logical_or(void);
+Expr_t *term(void);
+AssignExpr_t *newAssignExpr(void) {
+	AssignExpr_t *assignExpr = (AssignExpr_t *)malloc(sizeof(AssignExpr_t));
+	assignExpr->header.type = ASSIGNMENT;
+	return assignExpr;
+}
+Expr_t *assign(void) {
+	Expr_t *expr = term();
+	if (parserCheck(TOKEN_EQUAL)) {
+		AssignExpr_t *assignExpr = newAssignExpr();
+		assignExpr->target = expr;
+		parserConsume(TOKEN_EQUAL);
+		Expr_t *rhs = assign();
+		assignExpr->rhs = rhs;
+		// COMPTIME_ERROR("PARSER", "Invalid assignment target");
+		// exit(EXIT_FAILURE);
+		return rhs;
+	}
+
+	return expr;
+}
+
+Expr_t *factor(void);
+BinaryExpr_t *newBinaryExpr(Operator_e opType) {
+	BinaryExpr_t *binExpr = (BinaryExpr_t *)malloc(sizeof(BinaryExpr_t));
+	binExpr->header.type = BINOP;
+	binExpr->op = opType;
+	return binExpr;
+}
+Expr_t *term(void) {
+	Expr_t *expr = factor();
+	while (parserCheck(TOKEN_PLUS) || parserCheck(TOKEN_MINUS)) {
+		Operator_e opType = parserCheck(TOKEN_PLUS) ? (parserConsume(TOKEN_PLUS), PLUS) : (parserConsume(TOKEN_MINUS) , MINUS);
+		Expr_t *rhs = factor();
+		BinaryExpr_t *termExpr = newBinaryExpr(opType);
+		termExpr->L_op = expr;
+		termExpr->R_op = rhs;
+		expr = (Expr_t *)termExpr;
 	}
 	return expr;
+}
+
+Expr_t *unary(void);
+Expr_t *factor(void) {
+	Expr_t *expr = unary();
+	while (parserCheck(TOKEN_STAR) || parserCheck(TOKEN_SLASH) || parserCheck(TOKEN_MODULO)) {
+		parserCheck(TOKEN_STAR) ? parserConsume(TOKEN_STAR) : parserCheck(TOKEN_SLASH) ? parserConsume(TOKEN_SLASH) : parserConsume(TOKEN_MODULO);
+		Operator_e opType = parserCheck(TOKEN_STAR) ? (parserConsume(TOKEN_STAR), MULTIPLY) : parserCheck(TOKEN_SLASH) ? (parserConsume(TOKEN_SLASH) , DIVIDE) : (parserConsume(TOKEN_MODULO), MODULO);
+		Expr_t *rhs = unary();
+		BinaryExpr_t *factorExpr = newBinaryExpr(opType);
+		factorExpr->L_op = expr;
+		factorExpr->R_op = rhs;
+		expr = (Expr_t *)factorExpr;
+	}
+	return expr;
+}
+
+Expr_t *primary(void);
+UnaryExpr_t *newUnaryExpr(Operator_e opType) {
+	UnaryExpr_t *unaryExpr = (UnaryExpr_t *)malloc(sizeof(UnaryExpr_t));
+	unaryExpr->header.type = UNOP;
+	unaryExpr->op = opType;
+	return unaryExpr;
+}
+Expr_t *unary(void) {
+	if (parserCheck(TOKEN_BANG) || parserCheck(TOKEN_BITWISE_NOT) || parserCheck(TOKEN_MINUS)) {
+		parserCheck(TOKEN_BANG) ? parserConsume(TOKEN_BANG) : parserCheck(TOKEN_BITWISE_NOT) ? parserConsume(TOKEN_BITWISE_NOT) : parserConsume(TOKEN_MINUS);
+		Operator_e opType = parserCheck(TOKEN_BANG) ? (parserConsume(TOKEN_BANG), NOT) : parserCheck(TOKEN_BITWISE_NOT) ? (parserConsume(TOKEN_BITWISE_NOT) , BITWISE_NOT) : (parserConsume(TOKEN_MINUS), MINUS);
+		Expr_t *operand = unary();
+		UnaryExpr_t *unaryExpr = newUnaryExpr(opType);
+		unaryExpr->operand = operand;
+		return (Expr_t *)unaryExpr;
+	}
+	return primary();
+}
+
+char *makeString(void) {
+	char *str = (char *)malloc((size_t)(parser.curr->len + 2));
+	str[parser.curr->len] = '\0';
+	strncpy(str, parser.curr->start, (size_t)(parser.curr->len));
+	return str;	
+}
+
+Expr_t *makeLiteral(ExprType_e type) {
+	Expr_t *expr = newExpr(type);
+	if (type == NUMBER) {
+		expr->val.num = makeDouble();
+		parserConsume(TOKEN_NUM);
+		return expr;
+	}
+
+	expr->val.str = makeString();
+	parserConsume(TOKEN_STRING);
+	return expr;
+}
+
+Expr_t *makeIdentifierExpr(void) {
+	IdentifierExpr_t *identifierExpr = (IdentifierExpr_t *)malloc(sizeof(IdentifierExpr_t));
+	identifierExpr->header.type = IDENTIFIER;
+	identifierExpr->identifier = parser.curr;
+	parserConsume(TOKEN_IDENTIFIER);
+	return (Expr_t *)identifierExpr;
+}
+
+Expr_t *primary(void) {
+	if (parserCheck(TOKEN_NUM)) return makeLiteral(NUMBER);
+	if (parserCheck(TOKEN_STRING)) return makeLiteral(STRING);
+	if (parserCheck(TOKEN_IDENTIFIER)) return makeIdentifierExpr();
+
+	COMPTIME_ERROR("PARSER", "Expected primary type expression but scanned %d", parser.curr->type);
+	exit(EXIT_FAILURE);
+}
+
+Operator_e getOperator(void) {
+	if (!IS_OPERATOR(parser.curr->type)) {
+		COMPTIME_ERROR("PARSER", "Expected an operator while attempting to parse binary expression but parsed %d", parser.curr->type);
+	} else {
+		switch (parser.curr->type) {
+			case TOKEN_PLUS: return PLUS;
+			case TOKEN_MINUS: return MINUS;
+			case TOKEN_STAR: return MULTIPLY;
+			case TOKEN_SLASH: return DIVIDE;
+			default: {
+				COMPTIME_ERROR("PARSER", "Expected an operator while attempting to parse binary expression but parsed %d", parser.curr->type);
+			}
+		}
+	}
 }
 
 double makeDouble(void) {
@@ -804,6 +1075,10 @@ double makeDouble(void) {
 
 void params(FuncDef_t *funcDef) {
 	while (!parserCheck(TOKEN_CLOSE_PAREN)) {
+		if (parserCheck(TOKEN_TYPE_VOID) && parserPeek() == TOKEN_CLOSE_PAREN) {
+			parserConsume(TOKEN_TYPE_VOID);
+			break;
+		}
 		Param_t param;
 		if (parserCheck(TOKEN_TYPE_INT) || parserCheck(TOKEN_TYPE_VOID)) {
 			param.type = parserCheck(TOKEN_TYPE_INT) ? INT : VOID;
@@ -835,6 +1110,7 @@ bool parse(void) {
 	return true;
 }
 
+
 bool parserCheck(TokenType_e type) {
 	if (parser.curr->type == type) {
 		return true;
@@ -842,13 +1118,16 @@ bool parserCheck(TokenType_e type) {
 	return false;
 }
 
-#define COMPTIME_ERROR(errType, fmt, ...) { \
-	fprintf(stderr, "%s: " fmt "\n", errType, __VA_ARGS__); \
-	exit(EXIT_FAILURE); \
-}
 
 bool parserIsAtEnd(void) {
 	return parser.curr->type == TOKEN_TERMINAL;
+}
+
+TokenType_e parserPeek(void) {
+	if (!parserIsAtEnd()) {
+		return (*(parser.curr + 1)).type;
+	}
+	return TOKEN_TERMINAL;
 }
 
 void parserBump(void) {
