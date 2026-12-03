@@ -62,6 +62,7 @@ typedef enum {
 	TOKEN_MODULO,
 	TOKEN_RETURN,
 	TOKEN_IF,
+	TOKEN_ELSE,
 	TOKEN_NUM,
 	TOKEN_IDENTIFIER,
 	TOKEN_PLUS,
@@ -304,6 +305,7 @@ Token_t string(void) {
 		advance();
 	}
 	advance();
+	advance(); // bump past quote
 
 	return makeToken(TOKEN_STRING);
 }
@@ -342,6 +344,9 @@ Token_t nextToken(void) {
 	switch(*scanner.start) {
 		case '"': {
 			return string();
+		}
+		case 'e': {
+			return checkKeyword("lse", scanner.curr + 1, TOKEN_ELSE);
 		}
 		case 'i': {
 			if (peek() == 'f') {
@@ -460,13 +465,29 @@ void printToken(Token_t tok) {
 			printf("[line %d] TOKEN: TOKEN_RETURN: %.*s\n", tok.line, (int)tok.len, tok.start);
 			break;
 		}
+		case TOKEN_IF: {
+			printf("[line %d] TOKEN: TOKEN_IF: %.*s\n", tok.line, (int)tok.len, tok.start);
+			break;
+		}
+		case TOKEN_ELSE: {
+			printf("[line %d] TOKEN: TOKEN_ELSE: %.*s\n", tok.line, (int)tok.len, tok.start);
+			break;
+		}
 		case TOKEN_IDENTIFIER: {
 			printf("[line %d] TOKEN: TOKEN_IDENTIFIER: %.*s\n", tok.line, (int)tok.len, tok.start);
+			break;
+		}
+		case TOKEN_STRING: {
+			printf("[line %d] TOKEN: TOKEN_STRING: %.*s\n", tok.line, (int)tok.len, tok.start);
 			break;
 		}
 		case TOKEN_PLUS:
 		case TOKEN_MINUS:
 		case TOKEN_SLASH:
+		case TOKEN_MODULO:
+		case TOKEN_BANG:
+		case TOKEN_BITWISE_NOT:
+		case TOKEN_EQUAL:
 		case TOKEN_STAR: {
 			printf("[line %d] TOKEN: TOKEN_PLUS: %.*s\n", tok.line, (int)tok.len, tok.start);
 			break;
@@ -700,8 +721,9 @@ typedef struct {
 } IdentifierExpr_t;
 
 typedef enum {
-	FUNC_DECL,
+	FUNC_DEF,
 	RETURN,
+	VAR_DECL,
 	IF,
 	BLOCK
 } StmtType_e;
@@ -716,6 +738,13 @@ typedef struct {
 struct Stmt_t {
 	StmtType_e type;
 };
+
+typedef struct {
+	Stmt_t stmt;
+	Type_e type;
+	Token_t *identifier;
+	Expr_t *rhs;
+} VarDeclStmt_t;
 
 typedef struct {
 	Stmt_t stmt;
@@ -798,7 +827,7 @@ StmtList_t *createStmtList(void) {
 bool addStmt(StmtList_t *list, Stmt_t *stmt) {
 	if (list->len >= list->cap) {
 		ssize_t oldCap = list->cap;
-		if (oldCap == -1) {
+		if (oldCap <= 0) {
 			list->cap = 8;
 			list->len = 0;
 		} else {
@@ -823,7 +852,7 @@ void initParser(void) {
 
 FuncDef_t *newFuncDef(void) {
 	FuncDef_t *funcDef = (FuncDef_t *)malloc(sizeof(FuncDef_t));
-	funcDef->stmt.type = FUNC_DECL;
+	funcDef->stmt.type = FUNC_DEF;
 	funcDef->params = createParamList();
 	return funcDef;
 }
@@ -832,6 +861,18 @@ ReturnStmt_t *newReturnStmt(void) {
 	ReturnStmt_t *retStmt = (ReturnStmt_t *)malloc(sizeof(ReturnStmt_t));
 	retStmt->stmt.type = RETURN;
 	return retStmt;	
+}
+
+VarDeclStmt_t *newVarDeclStmt(void) {
+	VarDeclStmt_t *varDeclStmt = (VarDeclStmt_t *)malloc(sizeof(VarDeclStmt_t));
+	varDeclStmt->stmt.type = VAR_DECL;
+	return varDeclStmt;
+}
+
+IfStmt_t *newIfStmt(void) {
+	IfStmt_t *ifStmt = (IfStmt_t *)malloc(sizeof(IfStmt_t));
+	ifStmt->stmt.type = IF;
+	return ifStmt;
 }
 
 Expr_t *newExpr(ExprType_e type) {
@@ -871,43 +912,80 @@ void body(StmtList_t *stmts) {
 	block(stmts);
 }
 
+TokenType_e parserPeek(void);
+TokenType_e parserPeekN(unsigned N);
+bool isGlobalVar(void) {
+	if (parserCheck(TOKEN_TYPE_INT) || parserCheck(TOKEN_TYPE_VOID)) {
+		if (parserPeek() == TOKEN_IDENTIFIER) {
+			if (parserPeekN(2) == TOKEN_EQUAL || parserPeekN(2) == TOKEN_SEMICOLON) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+bool isFunction(void) {
+	if (parserCheck(TOKEN_TYPE_INT) || parserCheck(TOKEN_TYPE_VOID)) {
+		if (parserPeek() == TOKEN_IDENTIFIER) {
+			if (parserPeekN(2) == TOKEN_OPEN_PAREN) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 Expr_t *expression(void);
-void varDecl(void);
+void varDecl(StmtList_t *stmts) {
+	VarDeclStmt_t *varDeclStmt = newVarDeclStmt();
+	varDeclStmt->type = parserCheck(TOKEN_TYPE_INT) ? (parserConsume(TOKEN_TYPE_INT), INT) : (parserConsume(TOKEN_TYPE_VOID), VOID);
+	varDeclStmt->identifier = (Token_t *)parser.curr;
+	parserConsume(TOKEN_IDENTIFIER);
+	if (parserCheck(TOKEN_EQUAL)) {
+		parserConsume(TOKEN_EQUAL);
+		varDeclStmt->rhs = expression();
+	}
+	parserConsume(TOKEN_SEMICOLON);
+	addStmt(stmts, &varDeclStmt->stmt);
+}
+
 void block(StmtList_t *stmts) {
 	while (!parserCheck(TOKEN_CLOSE_BRACE)) {
 		if (parserCheck(TOKEN_OPEN_BRACE)) {
 			parserConsume(TOKEN_OPEN_BRACE);
 			block(stmts);
 		} else if (parserCheck(TOKEN_RETURN)) {
-			ReturnStmt_t *stmt = newReturnStmt();
+			ReturnStmt_t *returnStmt = newReturnStmt();
 			parserConsume(TOKEN_RETURN);
-			stmt->expr = expression();
+			returnStmt->expr = expression();
 			parserConsume(TOKEN_SEMICOLON);
-			addStmt(stmts, &stmt->stmt);
+			addStmt(stmts, &returnStmt->stmt);
 		} else if (parserCheck(TOKEN_TYPE_INT) || parserCheck(TOKEN_TYPE_VOID)) {
-			// TODO: implement me :)
-			varDecl();
+			varDecl(stmts);
 		}
 		else if (parserCheck(TOKEN_IF)) {
-			// todo: implement me :)
-			// (
-			// expr
-			// )
-			// {
-			// body
-			// }
-			// todo: implement else
+			IfStmt_t *ifStmt = newIfStmt();
+			parserConsume(TOKEN_IF);
+			parserConsume(TOKEN_OPEN_PAREN);
+			ifStmt->ifCond = expression();
+			parserConsume(TOKEN_CLOSE_PAREN);
+			parserConsume(TOKEN_OPEN_BRACE);
+			block(&ifStmt->thenStmt.stmts);
+			parserConsume(TOKEN_CLOSE_BRACE);
+			if (parserCheck(TOKEN_ELSE)) {
+				parserConsume(TOKEN_OPEN_BRACE);
+				block(&ifStmt->elseStmt.stmts);
+				parserConsume(TOKEN_CLOSE_BRACE);
+			}
+			addStmt(stmts, &ifStmt->stmt);
+		} else {
+			COMPTIME_ERROR("PARSER", "Unable to parse statement")
 		}
 	}
 }
 
-void varDecl(void) {
-	// TODO: Implement me :)
-}
-
 TokenType_e parserPeek(void);
 double makeDouble(void);
-// Expr_t *binOp(void);
 #define IS_OPERATOR(op) ( \
 	(op) == TOKEN_PLUS || (op) == TOKEN_MINUS || \
 	(op) == TOKEN_STAR || (op) == TOKEN_SLASH \
@@ -915,25 +993,6 @@ double makeDouble(void);
 Expr_t *assign(void);
 Expr_t *expression(void) {
 	return assign();
-	// Expr_t expr;
-	// if (parserCheck(TOKEN_NUM) || parserCheck(TOKEN_IDENTIFIER)) {
-	// 	if (IS_OPERATOR(parserPeek())) {
-	// 		expr.type = BINOP; 
-	// 		expr.val.expr = binOp();
-	// 	} else if (parserCheck(TOKEN_NUM)) {
-	// 		expr.type = NUMBER;
-	// 		expr.val.num = makeDouble();
-	// 		parserConsume(TOKEN_NUM);
-	// 	} else {
-	// 		expr.type = IDENTIFIER;
-	// 		expr.val.str = (char *)parser.curr->start;
-	// 		parserConsume(TOKEN_IDENTIFIER);
-	// 	}
-	// } else {
-	// 	COMPTIME_ERROR("PARSER", "Expected NUM or IDENTIFIER token but parsed %d", parser.curr->type);
-	// 	exit(EXIT_FAILURE);
-	// }
-	// return expr;
 }
 
 // Expr_t logical_or(void);
@@ -949,7 +1008,7 @@ Expr_t *assign(void) {
 		AssignExpr_t *assignExpr = newAssignExpr();
 		assignExpr->target = expr;
 		parserConsume(TOKEN_EQUAL);
-		Expr_t *rhs = assign();
+		Expr_t *rhs = assign();  // allows a = b = c
 		assignExpr->rhs = rhs;
 		// COMPTIME_ERROR("PARSER", "Invalid assignment target");
 		// exit(EXIT_FAILURE);
@@ -1103,7 +1162,17 @@ bool parse(void) {
 	while (!parserCheck(TOKEN_TERMINAL)) {
 		// <program> ::= <function>* ;
 		if (parserCheck(TOKEN_TYPE_INT) || parserCheck(TOKEN_TYPE_VOID)) {
-			function();
+			if (isGlobalVar()) {	// TODO: implement me :)
+				varDecl(parser.stmts);
+			} else if (isFunction()) {
+				function();
+			} else {
+				COMPTIME_ERROR("PARSER", "INVALID PROGRAM");
+				exit(EXIT_FAILURE);
+			}
+		} else {
+			COMPTIME_ERROR("PARSER", "INVALID PROGRAM");
+			exit(EXIT_FAILURE);
 		}
 		// TODO: other top-level productions need to be added
 	}
@@ -1126,6 +1195,13 @@ bool parserIsAtEnd(void) {
 TokenType_e parserPeek(void) {
 	if (!parserIsAtEnd()) {
 		return (*(parser.curr + 1)).type;
+	}
+	return TOKEN_TERMINAL;
+}
+
+TokenType_e parserPeekN(unsigned N) {
+	if (!parserIsAtEnd()) {
+		return (*(parser.curr + N)).type;
 	}
 	return TOKEN_TERMINAL;
 }
