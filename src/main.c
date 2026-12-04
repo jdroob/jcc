@@ -575,6 +575,7 @@ char *readSource(const char *pp) {
 	return src;
 }
 
+void prettyPrint(void);
 void compile2(const char *pp, char *assembly) {
 	assembly[len] = '\0';
 	strcpy(assembly, pp); assembly[len - 1] = 's';
@@ -582,6 +583,7 @@ void compile2(const char *pp, char *assembly) {
 	char *src = readSource(pp);
 	bool lexrc = lex(src);
 	bool parserc = parse();
+	prettyPrint();	// TODO: implement me + guard me with a cmdline flag
 	free(src);
 	teardown();  // TODO: free AST nodes
 	if (ONLY_LEX) {
@@ -1179,6 +1181,33 @@ bool parse(void) {
 	return true;
 }
 
+#define BOX_DRAWING "├──"
+void prettyPrintFuncDef(FuncDef_t *funcDef) {
+	printf("FunctionDef '%.*s'\n", (int)funcDef->name.len, funcDef->name.start);
+	printf("%s ReturnType: %s\n", BOX_DRAWING, funcDef->returnType == INT ? "int" : "void"); // TODO: replace me with a func when too many types for ternary
+	// TODO: list params
+	// print body
+}
+
+void prettyPrintStmt(Stmt_t *stmt) {
+	switch (stmt->type) {
+		case FUNC_DEF: {
+			prettyPrintFuncDef((FuncDef_t *)stmt);	
+		}
+	}
+}
+
+void prettyPrint(void) {
+	printf("\nPRETTY PRINTING...\n");
+	printf("__________________\n\n");
+	printf("Program\n");
+	printf("|\n");
+	for (ssize_t idx=0; idx<parser.stmts->len; ++idx) {
+		prettyPrintStmt(parser.stmts->stmts[idx]);	
+	}
+	printf("\nDONE PRETTY PRINTING...\n");
+	printf("__________________\n\n");
+}
 
 bool parserCheck(TokenType_e type) {
 	if (parser.curr->type == type) {
