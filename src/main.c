@@ -690,7 +690,6 @@ typedef struct Expr_t Expr_t;
 typedef union {
 	double num;
 	char *str;
-	Expr_t *expr;
 } Value_t;
 
 struct Expr_t {
@@ -719,6 +718,7 @@ typedef struct {
 
 typedef struct {
 	Expr_t header;
+	// CType  type;		// TODO: add me
 	const Token_t *identifier;
 } IdentifierExpr_t;
 
@@ -1181,18 +1181,144 @@ bool parse(void) {
 	return true;
 }
 
-#define BOX_DRAWING "├──"
+#define AST_BRANCH "├──"
+unsigned indentation = 0;	// TODO: use to control indentation
+void prettyPrintExpression(Expr_t *);
+void prettyPrintParam(Param_t *param) {
+	printf("%s Param: %s %.*s\n", AST_BRANCH, param->type == INT ? "int" : "void", (int)param->identifier.len, param->identifier.start); // TODO: replace me with a func when too many types for ternary
+}
+void prettyPrintStmt(Stmt_t *stmt);
 void prettyPrintFuncDef(FuncDef_t *funcDef) {
 	printf("FunctionDef '%.*s'\n", (int)funcDef->name.len, funcDef->name.start);
-	printf("%s ReturnType: %s\n", BOX_DRAWING, funcDef->returnType == INT ? "int" : "void"); // TODO: replace me with a func when too many types for ternary
-	// TODO: list params
-	// print body
+	printf("%s ReturnType: %s\n", AST_BRANCH, funcDef->returnType == INT ? "int" : "void"); // TODO: replace me with a func when too many types for ternary
+	for (ssize_t i=0; i<funcDef->params->len; ++i) {
+		prettyPrintParam(&funcDef->params->params[i]);
+	}
+	for (ssize_t i=0; i<funcDef->body->len; i++) {
+		prettyPrintStmt(funcDef->body->stmts[i]);
+	}
+}
+
+void prettyPrintReturnStmt(ReturnStmt_t *returnStmt) {
+	printf("%s Return : \n", AST_BRANCH);
+	prettyPrintExpression(returnStmt->expr);
+}
+
+void prettyPrintUnaryExpr(UnaryExpr_t *unaryExpr) {
+	char op;
+	switch (unaryExpr->op) {
+		case NOT: {
+			op = '!';
+			break;
+		}
+		case BITWISE_NOT: {
+			op = '~';
+			break;
+		}
+		default: {
+			COMPTIME_ERROR("PARSER", "Invalid unary operator %d", unaryExpr->op);
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf("%s UnaryExpr: %c\n", AST_BRANCH, op);
+	prettyPrintExpression(unaryExpr->operand);
+}
+
+void prettyPrintBinaryExpr(BinaryExpr_t *binExpr) {
+	char op;
+	switch (binExpr->op) {
+		case PLUS: {
+			op = '+';
+			break;
+		}
+		case MINUS: {
+			op = '-';
+			break;
+		}
+		case MULTIPLY: {
+			op = '*';
+			break;
+		}
+		case DIVIDE: {
+			op = '/';
+			break;
+		}
+		case MODULO: {
+			op = '%';
+			break;
+		}
+		default: {
+			COMPTIME_ERROR("PARSER", "Invalid binary operator %d", binExpr->op);
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf("%s BinaryExpr: %c\n", AST_BRANCH, op);
+	prettyPrintExpression(binExpr->L_op);
+	prettyPrintExpression(binExpr->R_op);
+}
+
+void prettyPrintAssignmentExpr(AssignExpr_t *assignExpr) {
+	printf("%s AssignmentExpr: \n", AST_BRANCH);
+	printf("%s Target: \n", AST_BRANCH);
+	prettyPrintExpression(assignExpr->target);
+	printf("%s RHS: \n", AST_BRANCH);
+	prettyPrintExpression(assignExpr->rhs);
+}
+
+void prettyPrintIdentifierExpr(IdentifierExpr_t *identifierExpr) {
+	printf("%s IdentifierExpr: %.*s\n", AST_BRANCH, (int)identifierExpr->identifier->len, identifierExpr->identifier->start);
+}
+
+void prettyPrintStringExpr(Expr_t *str) {
+	printf("%s StringExpr: %s\n", AST_BRANCH, str->val.str);
+}
+
+void prettyPrintNumExpr(Expr_t *num) {
+	printf("%s NumExpr: %g\n", AST_BRANCH, num->val.num);
+}
+
+void prettyPrintExpression(Expr_t *expr) {
+	switch(expr->type) {
+		case BINOP: {
+			prettyPrintBinaryExpr((BinaryExpr_t *)expr);
+			break;
+		}
+		case UNOP: {
+			prettyPrintUnaryExpr((UnaryExpr_t *)expr);
+			break;
+		}
+		case ASSIGNMENT: {
+			prettyPrintAssignmentExpr((AssignExpr_t *)expr);
+			break;
+		}
+		case IDENTIFIER: {
+			prettyPrintIdentifierExpr((IdentifierExpr_t *)expr);
+			break;
+		}
+		case STRING: {
+			prettyPrintStringExpr(expr);
+			break;
+		}
+		case NUMBER: {
+			prettyPrintNumExpr(expr);
+			break;
+		}
+		default: {
+			COMPTIME_ERROR("PARSER", "Error while pretty printing");
+			exit(EXIT_FAILURE);
+		}
+	}
 }
 
 void prettyPrintStmt(Stmt_t *stmt) {
 	switch (stmt->type) {
 		case FUNC_DEF: {
-			prettyPrintFuncDef((FuncDef_t *)stmt);	
+			prettyPrintFuncDef((FuncDef_t *)stmt);
+			break;	
+		}
+		case RETURN: {
+			prettyPrintReturnStmt((ReturnStmt_t *)stmt);
+			break;
 		}
 	}
 }
