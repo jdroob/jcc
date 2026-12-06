@@ -727,6 +727,7 @@ typedef enum {
 	RETURN,
 	VAR_DECL,
 	IF,
+	IF_ELSE,
 	BLOCK
 } StmtType_e;
 
@@ -868,12 +869,14 @@ ReturnStmt_t *newReturnStmt(void) {
 VarDeclStmt_t *newVarDeclStmt(void) {
 	VarDeclStmt_t *varDeclStmt = (VarDeclStmt_t *)malloc(sizeof(VarDeclStmt_t));
 	varDeclStmt->stmt.type = VAR_DECL;
+	varDeclStmt->rhs = NULL;
 	return varDeclStmt;
 }
 
 IfStmt_t *newIfStmt(void) {
 	IfStmt_t *ifStmt = (IfStmt_t *)malloc(sizeof(IfStmt_t));
 	ifStmt->stmt.type = IF;
+	ifStmt->thenStmt.stmt.type = BLOCK;
 	return ifStmt;
 }
 
@@ -975,6 +978,8 @@ void block(StmtList_t *stmts) {
 			block(&ifStmt->thenStmt.stmts);
 			parserConsume(TOKEN_CLOSE_BRACE);
 			if (parserCheck(TOKEN_ELSE)) {
+				ifStmt->stmt.type = IF_ELSE;
+				ifStmt->elseStmt.stmt.type = BLOCK;
 				parserConsume(TOKEN_OPEN_BRACE);
 				block(&ifStmt->elseStmt.stmts);
 				parserConsume(TOKEN_CLOSE_BRACE);
@@ -1181,27 +1186,72 @@ bool parse(void) {
 	return true;
 }
 
-#define AST_BRANCH "├──"
+#define AST_BRANCH1 "├──"
+#define AST_BRANCH2 "└──"
 unsigned indentation = 0;	// TODO: use to control indentation
 void prettyPrintExpression(Expr_t *);
 void prettyPrintParam(Param_t *param) {
-	printf("%s Param: %s %.*s\n", AST_BRANCH, param->type == INT ? "int" : "void", (int)param->identifier.len, param->identifier.start); // TODO: replace me with a func when too many types for ternary
+	printf("%s Param: %s %.*s\n", AST_BRANCH1, param->type == INT ? "int" : "void", (int)param->identifier.len, param->identifier.start); // TODO: replace me with a func when too many types for ternary
 }
 void prettyPrintStmt(Stmt_t *stmt);
 void prettyPrintFuncDef(FuncDef_t *funcDef) {
 	printf("FunctionDef '%.*s'\n", (int)funcDef->name.len, funcDef->name.start);
-	printf("%s ReturnType: %s\n", AST_BRANCH, funcDef->returnType == INT ? "int" : "void"); // TODO: replace me with a func when too many types for ternary
+	printf("%s ReturnType: %s\n", AST_BRANCH1, funcDef->returnType == INT ? "int" : "void"); // TODO: replace me with a func when too many types for ternary
 	for (ssize_t i=0; i<funcDef->params->len; ++i) {
 		prettyPrintParam(&funcDef->params->params[i]);
 	}
+	indentation++;
 	for (ssize_t i=0; i<funcDef->body->len; i++) {
 		prettyPrintStmt(funcDef->body->stmts[i]);
+	}
+	indentation--;
+}
+
+void prettyPrintVarDeclStmt(VarDeclStmt_t *varDecl) {
+	if (indentation == 0) {
+		printf("VariableDeclarationStmt \n");
+		printf("%s Type: %s\n", AST_BRANCH1, varDecl->type == INT ? "int" : "void");
+		printf("%s Name: %.*s\n", AST_BRANCH1, (int)varDecl->identifier->len, varDecl->identifier->start);
+		if (varDecl->rhs) {
+			printf("%s Initializer: \n", AST_BRANCH1);
+			prettyPrintExpression(varDecl->rhs);
+		}
+	} else {
+		printf("%u %s VariableDeclarationStmt\n", indentation, AST_BRANCH1);
+		printf("%u %s Type: %s\n", indentation, AST_BRANCH1, varDecl->type == INT ? "int" : "void");
+		printf("%u %s Name: %.*s\n", indentation, AST_BRANCH1, (int)varDecl->identifier->len, varDecl->identifier->start);
+		if (varDecl->rhs) {
+			printf("%u %s Initializer: \n", indentation, AST_BRANCH1);
+			prettyPrintExpression(varDecl->rhs);
+		}
 	}
 }
 
 void prettyPrintReturnStmt(ReturnStmt_t *returnStmt) {
-	printf("%s Return : \n", AST_BRANCH);
+	printf("%u %s ReturnStmt : \n", indentation, AST_BRANCH1);
 	prettyPrintExpression(returnStmt->expr);
+}
+
+void prettyPrintIfStmt(IfStmt_t *ifStmt) {
+	printf("%u %s IfStmt\n", indentation, AST_BRANCH1);
+	printf("%u %s Condition:\n", indentation, AST_BRANCH1);
+	indentation++;
+	prettyPrintExpression(ifStmt->ifCond);
+	printf("%u %s ThenStmt:\n", indentation, AST_BRANCH1);
+	prettyPrintStmt((Stmt_t *)&ifStmt->thenStmt);
+	if (ifStmt->stmt.type == IF_ELSE) {
+		printf("%u %s ElseStmt:\n", indentation, AST_BRANCH1);
+		prettyPrintStmt((Stmt_t *)&ifStmt->elseStmt);
+	}
+	indentation--;
+}
+
+void prettyPrintBlockStmt(BlockStmt_t *blockStmt) {
+	indentation++;
+	for (unsigned i=0; i<blockStmt->stmts.len; ++i) {
+		prettyPrintStmt(blockStmt->stmts.stmts[i]);
+	}
+	indentation--;
 }
 
 void prettyPrintUnaryExpr(UnaryExpr_t *unaryExpr) {
@@ -1220,7 +1270,7 @@ void prettyPrintUnaryExpr(UnaryExpr_t *unaryExpr) {
 			exit(EXIT_FAILURE);
 		}
 	}
-	printf("%s UnaryExpr: %c\n", AST_BRANCH, op);
+	printf("%s UnaryExpr: %c\n", AST_BRANCH1, op);
 	prettyPrintExpression(unaryExpr->operand);
 }
 
@@ -1252,55 +1302,75 @@ void prettyPrintBinaryExpr(BinaryExpr_t *binExpr) {
 			exit(EXIT_FAILURE);
 		}
 	}
-	printf("%s BinaryExpr: %c\n", AST_BRANCH, op);
+	printf("%u %s BinaryExpr: %c\n", indentation, AST_BRANCH1, op);
 	prettyPrintExpression(binExpr->L_op);
 	prettyPrintExpression(binExpr->R_op);
 }
 
 void prettyPrintAssignmentExpr(AssignExpr_t *assignExpr) {
-	printf("%s AssignmentExpr: \n", AST_BRANCH);
-	printf("%s Target: \n", AST_BRANCH);
-	prettyPrintExpression(assignExpr->target);
-	printf("%s RHS: \n", AST_BRANCH);
-	prettyPrintExpression(assignExpr->rhs);
+	if (indentation == 0) {
+		printf("%s AssignmentExpr: \n", AST_BRANCH1);
+		printf("%s Target: \n", AST_BRANCH1);
+		prettyPrintExpression(assignExpr->target);
+		printf("%s RHS: \n", AST_BRANCH1);
+		prettyPrintExpression(assignExpr->rhs);
+	} else {
+		printf("%u %s AssignmentExpr: \n", indentation, AST_BRANCH1);
+		printf("%u %s Target: \n", indentation, AST_BRANCH1);
+		prettyPrintExpression(assignExpr->target);
+		printf("%u %s RHS: \n", indentation, AST_BRANCH1);
+		prettyPrintExpression(assignExpr->rhs);
+	}
 }
 
 void prettyPrintIdentifierExpr(IdentifierExpr_t *identifierExpr) {
-	printf("%s IdentifierExpr: %.*s\n", AST_BRANCH, (int)identifierExpr->identifier->len, identifierExpr->identifier->start);
+	printf("%u %s IdentifierExpr: %.*s\n", indentation, AST_BRANCH1, (int)identifierExpr->identifier->len, identifierExpr->identifier->start);
 }
 
 void prettyPrintStringExpr(Expr_t *str) {
-	printf("%s StringExpr: %s\n", AST_BRANCH, str->val.str);
+	printf("%u %s StringExpr: %s\n", indentation, AST_BRANCH1, str->val.str);
 }
 
 void prettyPrintNumExpr(Expr_t *num) {
-	printf("%s NumExpr: %g\n", AST_BRANCH, num->val.num);
+	printf("%u %s NumExpr: %g\n", indentation, AST_BRANCH1, num->val.num);
 }
 
 void prettyPrintExpression(Expr_t *expr) {
 	switch(expr->type) {
 		case BINOP: {
+			indentation++;
 			prettyPrintBinaryExpr((BinaryExpr_t *)expr);
+			indentation--;
 			break;
 		}
 		case UNOP: {
+			indentation++;
 			prettyPrintUnaryExpr((UnaryExpr_t *)expr);
+			indentation--;
 			break;
 		}
 		case ASSIGNMENT: {
+			indentation++;
 			prettyPrintAssignmentExpr((AssignExpr_t *)expr);
+			indentation--;
 			break;
 		}
 		case IDENTIFIER: {
+			indentation++;
 			prettyPrintIdentifierExpr((IdentifierExpr_t *)expr);
+			indentation--;
 			break;
 		}
 		case STRING: {
+			indentation++;
 			prettyPrintStringExpr(expr);
+			indentation--;
 			break;
 		}
 		case NUMBER: {
+			indentation++;
 			prettyPrintNumExpr(expr);
+			indentation--;
 			break;
 		}
 		default: {
@@ -1318,6 +1388,19 @@ void prettyPrintStmt(Stmt_t *stmt) {
 		}
 		case RETURN: {
 			prettyPrintReturnStmt((ReturnStmt_t *)stmt);
+			break;
+		}
+		case VAR_DECL: {
+			prettyPrintVarDeclStmt((VarDeclStmt_t *)stmt);
+			break;
+		}
+		case IF:
+		case IF_ELSE: {
+			prettyPrintIfStmt((IfStmt_t *)stmt);
+			break;
+		}
+		case BLOCK: {
+			prettyPrintBlockStmt((BlockStmt_t *)stmt);
 			break;
 		}
 	}
@@ -1341,7 +1424,6 @@ bool parserCheck(TokenType_e type) {
 	}
 	return false;
 }
-
 
 bool parserIsAtEnd(void) {
 	return parser.curr->type == TOKEN_TERMINAL;
