@@ -1432,7 +1432,11 @@ bool addArg(ArgList_t *argList, Expr_t *expr) {
 
 ArgList_t *arguments(void) {
 	ArgList_t *arguments = createArgList();
-	while (!parserCheck(TOKEN_CLOSE_PAREN)) {
+	if (parserCheck(TOKEN_CLOSE_PAREN)) {
+		parserConsume(TOKEN_CLOSE_PAREN);
+		return arguments;
+	}
+	while (1) {
 		Expr_t *arg = expression();
 		addArg(arguments, arg);
 		if (parserCheck(TOKEN_CLOSE_PAREN)) {
@@ -1724,9 +1728,16 @@ void prettyPrintBinaryExpr(BinaryExpr_t *binExpr) {
 void prettyPrintCallExpr(CallExpr_t *callExpr) {
 	pprintf("%s CallExpr:\n", AST_BRANCH1);
 	indentation++;
+	pprintf("%s Callee:\n", AST_BRANCH1);
+	indentation++;
+	prettyPrintExpression(callExpr->callee);
+	indentation--;
+	pprintf("%s Args:\n", AST_BRANCH1);
+	indentation++;
 	for (unsigned i=0; i<callExpr->args->len; i++) {
 		prettyPrintExpression(callExpr->args->args[i]);
 	}
+	indentation--;
 }
 
 void prettyPrintTernaryExpr(TernaryExpr_t *ternaryExpr) {
