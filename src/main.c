@@ -419,120 +419,102 @@ Token_t nextToken(void) {
 		}
 		case '+': {
 			advance();
-			if (peek() == '=') {
-				advance();
+			if (check('=')) {
 				return makeToken(TOKEN_PLUS_ASSIGN);
 			}
-			if (peek() == '+') {
-				advance();
+			if (check('+')) {
 				return makeToken(TOKEN_PLUS_PLUS);
 			}
 			return makeToken(TOKEN_PLUS);
 		}
 		case '-': {
 			advance();
-			if (peek() == '=') {
-				advance();
+			if (check('=')) {
 				return makeToken(TOKEN_MINUS_ASSIGN);
 			}
-			if (peek() == '-') {
-				advance();
+			if (check('-')) {
 				return makeToken(TOKEN_MINUS_MINUS);
 			}
 			return makeToken(TOKEN_MINUS);
 		}
 		case '/': {
 			advance();
-			if (peek() == '=') {
-				advance();
+			if (check('=')) {
 				return makeToken(TOKEN_DIV_ASSIGN);
 			}
 			return makeToken(TOKEN_SLASH);
 		}
 		case '*': {
 			advance();
-			if (peek() == '=') {
-				advance();
+			if (check('=')) {
 				return makeToken(TOKEN_MUL_ASSIGN);
 			}
 			return makeToken(TOKEN_STAR);
 		}
 		case '=': {
 			advance();
-			if (peek() == '=') {
-				advance();
+			if (check('=')) {
 				return makeToken(TOKEN_EQUAL_EQUAL);
 			}
 			return makeToken(TOKEN_EQUAL);
 		}
 		case '!': {
 			advance();
-			if (peek() == '=') {
-				advance();
+			if (check('=')) {
 				return makeToken(TOKEN_NOT_EQUAL);
 			}
 			return makeToken(TOKEN_BANG);
 		}
 		case '~': {
 			advance();
-			if (peek() == '=') {
-				advance();
+			if (check('=')) {
 				return makeToken(TOKEN_BITWISE_NOT_ASSIGN);
 			}
 			return makeToken(TOKEN_BITWISE_NOT);
 		}
 		case '|': {
 			advance();
-			if (peek() == '|') {
-				advance();
+			if (check('|')) {
 				return makeToken(TOKEN_LOGICAL_OR);
 			}
-			if (peek() == '=') {
-				advance();
+			if (check('=')) {
 				return makeToken(TOKEN_BITWISE_OR_ASSIGN);
 			}
 			return makeToken(TOKEN_BITWISE_OR);	
 		}
 		case '&': {
 			advance();
-			if (peek() == '&') {
-				advance();
+			if (check('&')) {
 				return makeToken(TOKEN_LOGICAL_AND);
 			}
-			if (peek() == '=') {
-				advance();
+			if (check('=')) {
 				return makeToken(TOKEN_BITWISE_AND_ASSIGN);
 			}
 			return makeToken(TOKEN_BITWISE_AND);	
 		}
 		case '^': {
 			advance();
-			if (peek() == '=') {
-				advance();
+			if (check('=')) {
 				return makeToken(TOKEN_BITWISE_XOR_ASSIGN);
 			}
 			return makeToken(TOKEN_BITWISE_XOR);
 		}
 		case '>': {
 			advance();
-			if (peek() == '>') {
-				advance();
+			if (check('>')) {
 				return makeToken(TOKEN_BITSHIFT_RIGHT);
 			}
-			if (peek() == '=') {
-				advance();
+			if (check('=')) {
 				return makeToken(TOKEN_GEQ);
 			}
 			return makeToken(TOKEN_GT);
 		}
 		case '<': {
 			advance();
-			if (peek() == '<') {
-				advance();
+			if (check('<')) {
 				return makeToken(TOKEN_BITSHIFT_LEFT);
 			}
-			if (peek() == '=') {
-				advance();
+			if (check('=')) {
 				return makeToken(TOKEN_LEQ);
 			}
 			return makeToken(TOKEN_LT);
@@ -1669,14 +1651,30 @@ void prettyPrintExprStmt(ExprStmt_t *exprStmt) {
 }
 
 void prettyPrintUnaryExpr(UnaryExpr_t *unaryExpr) {
-	char op;
+	char op[15] = { 0 };
 	switch (unaryExpr->op) {
 		case NOT: {
-			op = '!';
+			op[0] = '!';
 			break;
 		}
 		case BITWISE_NOT: {
-			op = '~';
+			op[0] = '~';
+			break;
+		}
+		case POST_INCREMENT: {
+			strcpy(op, "post-increment");
+			break;
+		}
+		case PRE_INCREMENT: {
+			strcpy(op, "pre-increment");
+			break;
+		}
+		case POST_DECREMENT: {
+			strcpy(op, "post-decrement");
+			break;
+		}
+		case PRE_DECREMENT: {
+			strcpy(op, "pre-decrement");
 			break;
 		}
 		default: {
@@ -1684,7 +1682,7 @@ void prettyPrintUnaryExpr(UnaryExpr_t *unaryExpr) {
 			exit(EXIT_FAILURE);
 		}
 	}
-	pprintf("%s UnaryExpr: %c\n", AST_BRANCH1, op);
+	pprintf("%s UnaryExpr: %s\n", AST_BRANCH1, op);
 	indentation++;
 	prettyPrintExpression(unaryExpr->operand);
 	indentation--;
@@ -1762,10 +1760,16 @@ void prettyPrintTernaryExpr(TernaryExpr_t *ternaryExpr) {
 
 void prettyPrintAssignmentExpr(AssignExpr_t *assignExpr) {
 	pprintf("%s AssignmentExpr: \n", AST_BRANCH1);
+	indentation++;
 	pprintf("%s Target: \n", AST_BRANCH1);
+	indentation++;
 	prettyPrintExpression(assignExpr->target);
+	indentation--;
 	pprintf("%s RHS: \n", AST_BRANCH1);
+	indentation++;
 	prettyPrintExpression(assignExpr->rhs);
+	indentation--;
+	indentation--;
 }
 
 void prettyPrintIdentifierExpr(IdentifierExpr_t *identifierExpr) {
