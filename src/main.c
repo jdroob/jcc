@@ -56,8 +56,12 @@ typedef enum {
 	TOKEN_CLOSE_PAREN,
 	TOKEN_OPEN_BRACE,
 	TOKEN_CLOSE_BRACE,
+	TOKEN_OPEN_BRACKET,
+	TOKEN_CLOSE_BRACKET,
 	TOKEN_SEMICOLON,
 	TOKEN_COLON,
+	TOKEN_DOT,
+	TOKEN_ARROW,
 	TOKEN_QUESTIONMARK,
 	TOKEN_COMMA,
 	TOKEN_PLUS_ASSIGN,
@@ -115,6 +119,8 @@ typedef struct {
 
 typedef struct {
 	int line;
+	bool scanningNum;
+	bool scanningFloat;
 	const char *start;
 	const char *curr;
 	TokenList_t *tokens;
@@ -122,8 +128,6 @@ typedef struct {
 
 // --- scanner state ---
 Scanner_t scanner;
-
-static bool isFloat = false;
 
 // --- token list ---
 TokenList_t *createTokenList(void) {
@@ -176,6 +180,7 @@ void initScanner(Scanner_t *scanner) {
 	scanner->start = NULL;
 	scanner->curr = NULL;
 	scanner->line = 1;
+	scanner->scanningNum = scanner->scanningFloat = false;
 	scanner->tokens = createTokenList();
 }
 
@@ -241,17 +246,25 @@ bool isNewline(void) {
 	return *scanner.curr == '\n';
 }
 
+bool isNum(const char c) {
+	return c >= '0' && c <= '9';
+}
+
 bool isNumeric(const char *c) {
-	if (*c =='.') {
-		if (!isFloat) {
-			isFloat = true;
-			return true;
-		} else {
-			fprintf(stderr, "Multiple '.' in float\n");
-			exit(EXIT_FAILURE);
+	if (*c == '.') {
+		char cc;
+		if (scanner.scanningNum ||
+			(cc = peek(), isNum(cc))) {
+			if (!scanner.scanningFloat) {
+				advance(); // bump past '.'
+				return scanner.scanningFloat = scanner.scanningNum = true;
+			} else {
+				fprintf(stderr, "Multiple '.' in float\n");
+				exit(EXIT_FAILURE);
+			}
 		}
 	}
-	return *c >= '0' && *c <= '9';
+	return scanner.scanningNum = isNum(*c);
 }
 
 bool isAlpha(const char *c) {
@@ -358,7 +371,7 @@ Token_t nextToken(void) {
 		while (isNumeric(scanner.curr)) {
 			advance();
 		}
-		isFloat = false;
+		scanner.scanningNum = scanner.scanningFloat = false;
 		if (isAlpha(scanner.curr)) {
 			while (!isAtEnd() && isAlpha(scanner.curr)) { advance(); }
 			fprintf(stderr, "Invalid identifier %.*s\n", (int)(scanner.curr - scanner.start), scanner.start);
@@ -401,6 +414,14 @@ Token_t nextToken(void) {
 			advance();
 			return makeToken(TOKEN_CLOSE_BRACE);
 		}
+		case '[': {
+			advance();
+			return makeToken(TOKEN_OPEN_BRACKET);
+		}
+		case ']': {
+			advance();
+			return makeToken(TOKEN_CLOSE_BRACKET);
+		}
 		case ';': {
 			advance();
 			return makeToken(TOKEN_SEMICOLON);
@@ -416,6 +437,10 @@ Token_t nextToken(void) {
 		case ',': {
 			advance();
 			return makeToken(TOKEN_COMMA);
+		}
+		case '.': {
+			advance();
+			return makeToken(TOKEN_DOT);
 		}
 		case '+': {
 			advance();
@@ -434,6 +459,9 @@ Token_t nextToken(void) {
 			}
 			if (check('-')) {
 				return makeToken(TOKEN_MINUS_MINUS);
+			}
+			if (check('>')) {
+				return makeToken(TOKEN_ARROW);
 			}
 			return makeToken(TOKEN_MINUS);
 		}
@@ -749,12 +777,12 @@ void assemble(const char *assembly, char *binary) {
 		<comparison> ::= <bitshift> ((">" | "<" | ">=" | "<=") <bitshift>)* ;
 		<bitshift> ::= <term> (("<<" | ">>") <term>)* ;
 		<term> ::= <factor> (("+" | "-") <factor>)* ;
-		<factor> ::= <unary> (("*" | "/" | "%") <unary>)* ;
-		<prefix> ::= ("++" | "--") (IDENTIFIER | <call>) | <call> ;
-		<unary> ::= ("!" | "-" | "~") <unary> | <prefix> ;
-		<postfix> ::= (IDENTIFIER | <unary>) ("++" | "--") | <unary> ;
+		<factor> ::= <prefix> (("*" | "/" | "%") <prefix>)* ;
+		<prefix> ::= ("++" | "--") (IDENTIFIER | <unary>) | <unary> ;
+		<unary> ::= ("!" | "-" | "~" | "*") <unary> | <postfix> ;
+		<postfix> ::= (IDENTIFIER | <call>) ("++" | "--" | "[" <expr> "]" | "." IDENTIFIER | "->" IDENTIFIER) | <call> ;
 		<call> ::= <primary> ( "(" arguments? ")" ) | <primary> ;
-		<primary> ::= NUMBER | STRING ;
+		<primary> ::= NUMBER | STRING | ARRAY_LITERAL | "(" <expr> ")" ;
 
 */
 
@@ -781,6 +809,8 @@ typedef enum {
 	BINOP,
 	TERNOP,
 	UNOP,
+	INDEX_EXPR,
+	MEMBER_ACCESS_EXPR,
 	ASSIGNMENT,
 	CALL,
 	MEANINGLESS
@@ -810,7 +840,11 @@ typedef enum {
 	PRE_INCREMENT,
 	POST_INCREMENT,
 	PRE_DECREMENT,
-	POST_DECREMENT
+	POST_DECREMENT,
+	DEREFERENCE,
+	INDEX,
+	MEMBER_ACCESS,
+	MEMBER_ACCESS_THRU_PTR
 } Operator_e;
 
 typedef struct Expr_t Expr_t;
@@ -849,6 +883,19 @@ typedef struct {
 	Operator_e op;
 	Expr_t *operand;
 } UnaryExpr_t;
+
+typedef struct {
+	Expr_t header;
+	Expr_t *ptr;
+	Expr_t *offset;
+} IndexExpr_t;
+
+typedef struct {
+	Expr_t header;
+	Expr_t *object;
+	Operator_e op;
+	Token_t *identifier;
+} AccessExpr_t;
 
 typedef struct {
 	Expr_t header;
@@ -1311,7 +1358,6 @@ Expr_t *prefix(void);
 Expr_t *factor(void) {
 	Expr_t *expr = prefix();
 	while (parserCheck(TOKEN_STAR) || parserCheck(TOKEN_SLASH) || parserCheck(TOKEN_MODULO)) {
-		parserCheck(TOKEN_STAR) ? parserConsume(TOKEN_STAR) : parserCheck(TOKEN_SLASH) ? parserConsume(TOKEN_SLASH) : parserConsume(TOKEN_MODULO);
 		Operator_e opType = parserCheck(TOKEN_STAR) ? (parserConsume(TOKEN_STAR), MULTIPLY) : parserCheck(TOKEN_SLASH) ? (parserConsume(TOKEN_SLASH) , DIVIDE) : (parserConsume(TOKEN_MODULO), MODULO);
 		Expr_t *rhs = prefix();
 		BinaryExpr_t *factorExpr = newBinaryExpr(opType);
@@ -1343,8 +1389,8 @@ Expr_t *prefix(void) {
 
 Expr_t *postfix(void);
 Expr_t *unary(void) {
-	if (parserCheck(TOKEN_BANG) || parserCheck(TOKEN_BITWISE_NOT) || parserCheck(TOKEN_MINUS)) {
-		Operator_e opType = parserCheck(TOKEN_BANG) ? (parserConsume(TOKEN_BANG), NOT) : parserCheck(TOKEN_BITWISE_NOT) ? (parserConsume(TOKEN_BITWISE_NOT) , BITWISE_NOT) : (parserConsume(TOKEN_MINUS), MINUS);
+	if (parserCheck(TOKEN_BANG) || parserCheck(TOKEN_BITWISE_NOT) || parserCheck(TOKEN_MINUS) || parserCheck(TOKEN_STAR)) {
+		Operator_e opType = parserCheck(TOKEN_BANG) ? (parserConsume(TOKEN_BANG), NOT) : parserCheck(TOKEN_BITWISE_NOT) ? (parserConsume(TOKEN_BITWISE_NOT) , BITWISE_NOT) : parserCheck(TOKEN_MINUS) ? (parserConsume(TOKEN_MINUS), MINUS) : (parserConsume(TOKEN_STAR), DEREFERENCE);
 		Expr_t *operand = unary();
 		UnaryExpr_t *unaryExpr = newUnaryExpr(opType);
 		unaryExpr->operand = operand;
@@ -1353,14 +1399,47 @@ Expr_t *unary(void) {
 	return postfix();
 }
 
+IndexExpr_t *newIndexExpr(void) {
+	IndexExpr_t *indexExpr = (IndexExpr_t *)malloc(sizeof(IndexExpr_t));
+	indexExpr->header.type = INDEX_EXPR;
+	return indexExpr;
+}
+
+AccessExpr_t *newAccessExpr(Operator_e opType) {
+	AccessExpr_t *accessExpr = (AccessExpr_t *)malloc(sizeof(AccessExpr_t));
+	accessExpr->header.type = MEMBER_ACCESS_EXPR;
+	accessExpr->op = opType;
+	return accessExpr;
+}
+
 Expr_t *call(void);
 Expr_t *postfix(void) {
 	Expr_t *expr = call();
-	while (parserCheck(TOKEN_PLUS_PLUS) || parserCheck(TOKEN_MINUS_MINUS)) {
-		Operator_e opType = parserCheck(TOKEN_PLUS_PLUS) ? (parserConsume(TOKEN_PLUS_PLUS), POST_INCREMENT) : (parserConsume(TOKEN_MINUS_MINUS), POST_DECREMENT);
-		UnaryExpr_t *postfixExpr = newUnaryExpr(opType);
-		postfixExpr->operand = expr;
-		expr = (Expr_t *)postfixExpr;
+	while (parserCheck(TOKEN_PLUS_PLUS) || parserCheck(TOKEN_MINUS_MINUS) || parserCheck(TOKEN_OPEN_BRACKET) || parserCheck(TOKEN_DOT) || parserCheck(TOKEN_ARROW)) {
+		Operator_e opType = parserCheck(TOKEN_PLUS_PLUS) ? (parserConsume(TOKEN_PLUS_PLUS), POST_INCREMENT) : \
+							parserCheck(TOKEN_MINUS_MINUS) ? (parserConsume(TOKEN_MINUS_MINUS), POST_DECREMENT) : \
+							parserCheck(TOKEN_OPEN_BRACKET) ? (parserConsume(TOKEN_OPEN_BRACKET), INDEX) : \
+							parserCheck(TOKEN_DOT) ? (parserConsume(TOKEN_DOT), MEMBER_ACCESS) : (parserConsume(TOKEN_ARROW), MEMBER_ACCESS_THRU_PTR);
+		if (opType == INDEX) {
+			Expr_t *offset = expression();
+			parserConsume(TOKEN_CLOSE_BRACKET);
+			IndexExpr_t *indexExpr = newIndexExpr();
+			indexExpr->ptr = expr;
+			indexExpr->offset = offset;
+			expr = (Expr_t *)indexExpr;
+		} else if (opType == MEMBER_ACCESS || opType == MEMBER_ACCESS_THRU_PTR) {
+			AccessExpr_t *accessExpr = newAccessExpr(opType);
+			accessExpr->object = expr;	
+			if (parserCheck(TOKEN_IDENTIFIER)) {
+				accessExpr->identifier = (Token_t *)parser.curr;
+				parserConsume(TOKEN_IDENTIFIER);
+			}
+			expr = (Expr_t *)accessExpr;
+		} else {
+			UnaryExpr_t *postfixExpr = newUnaryExpr(opType);
+			postfixExpr->operand = expr;
+			expr = (Expr_t *)postfixExpr;
+		}
 	}
 	return expr;
 }
@@ -1475,8 +1554,14 @@ Expr_t *primary(void) {
 	if (parserCheck(TOKEN_NUM)) return makeLiteral(NUMBER);
 	if (parserCheck(TOKEN_STRING)) return makeLiteral(STRING);
 	if (parserCheck(TOKEN_IDENTIFIER)) return makeIdentifierExpr();
+	if (parserCheck(TOKEN_OPEN_PAREN)) {
+		parserConsume(TOKEN_OPEN_PAREN);
+		Expr_t *expr = expression();
+		parserConsume(TOKEN_CLOSE_PAREN);
+		return expr;
+	}
 
-	COMPTIME_ERROR("PARSER", "[line %d] Expected primary type expression but scanned %d", parser.curr->line, parser.curr->type);
+	COMPTIME_ERROR("PARSER", "[line %d] Expected primary type expression but parsed %d", parser.curr->line, parser.curr->type);
 	exit(EXIT_FAILURE);
 }
 
@@ -1661,6 +1746,10 @@ void prettyPrintUnaryExpr(UnaryExpr_t *unaryExpr) {
 			op[0] = '~';
 			break;
 		}
+		case DEREFERENCE: {
+			op[0] = '*';
+			break;
+		}
 		case POST_INCREMENT: {
 			strcpy(op, "post-increment");
 			break;
@@ -1685,6 +1774,50 @@ void prettyPrintUnaryExpr(UnaryExpr_t *unaryExpr) {
 	pprintf("%s UnaryExpr: %s\n", AST_BRANCH1, op);
 	indentation++;
 	prettyPrintExpression(unaryExpr->operand);
+	indentation--;
+}
+
+void prettyPrintAccessExpr(AccessExpr_t *accessExpr) {
+	char op[3] = { 0 };
+	switch (accessExpr->op) {
+		case MEMBER_ACCESS: {
+			op[0] = '.';
+			break;
+		}
+		case MEMBER_ACCESS_THRU_PTR: {
+			op[0] = '-';
+			op[1] = '>';
+			break;
+		}
+		default: {
+			COMPTIME_ERROR("PARSER", "[line %d] Invalid member access operator %d", parser.curr->line, accessExpr->op);
+			exit(EXIT_FAILURE);
+		}
+	}
+	pprintf("%s AccessExpr: %s\n", AST_BRANCH1, op);
+	indentation++;
+	pprintf("%s ObjectExpr:\n", AST_BRANCH1);
+	indentation++;
+	prettyPrintExpression(accessExpr->object);
+	indentation--;
+	pprintf("%s Member:\n", AST_BRANCH1);
+	indentation++;
+	pprintf("%s %.*s\n", AST_BRANCH2, (int)accessExpr->identifier->len, accessExpr->identifier->start);
+	indentation--;
+	indentation--;
+}
+
+void prettyPrintIndexExpr(IndexExpr_t *indexExpr) {
+	pprintf("%s IndexExpr:\n", AST_BRANCH1);
+	indentation++;
+	pprintf("%s PtrExpr:\n", AST_BRANCH1);
+	indentation++;
+	prettyPrintExpression(indexExpr->ptr);
+	indentation--;
+	pprintf("%s OffsetExpr:\n", AST_BRANCH1);
+	indentation++;
+	prettyPrintExpression(indexExpr->offset);
+	indentation--;
 	indentation--;
 }
 
@@ -1796,6 +1929,14 @@ void prettyPrintExpression(Expr_t *expr) {
 		}
 		case UNOP: {
 			prettyPrintUnaryExpr((UnaryExpr_t *)expr);
+			break;
+		}
+		case INDEX_EXPR: {
+			prettyPrintIndexExpr((IndexExpr_t *)expr);
+			break;
+		}
+		case MEMBER_ACCESS_EXPR: {
+			prettyPrintAccessExpr((AccessExpr_t *)expr);
 			break;
 		}
 		case ASSIGNMENT: {
