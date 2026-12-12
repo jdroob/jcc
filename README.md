@@ -1,5 +1,5 @@
 ## What?
-A simple C compiler written in C
+A (NON AI) simple C compiler written in C
 
 ## How?
 Following Nora Sandler's Writing a C Compiler
