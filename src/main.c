@@ -121,6 +121,7 @@ typedef struct {
 	int line;
 	bool scanningNum;
 	bool scanningFloat;
+	bool scanningStringOrChar;
 	const char *start;
 	const char *curr;
 	TokenList_t *tokens;
@@ -180,7 +181,9 @@ void initScanner(Scanner_t *scanner) {
 	scanner->start = NULL;
 	scanner->curr = NULL;
 	scanner->line = 1;
-	scanner->scanningNum = scanner->scanningFloat = false;
+	scanner->scanningNum = \
+	scanner->scanningFloat = \
+	scanner->scanningStringOrChar = false;
 	scanner->tokens = createTokenList();
 }
 
@@ -196,15 +199,40 @@ void teardown(void) {
 }
 
 // --- cursor movement ---
+bool anythingGoes(void) {
+	return scanner.scanningStringOrChar;
+}
+
+bool invalidChar(void) {
+	switch (*scanner.curr) {
+		case '@':
+		case '$':
+		case '`': {
+			return true;
+		}
+		default: {
+			return false;
+		}
+	}
+}
+
+void cursorSafeteyCheck(void) {
+	if (!anythingGoes() && invalidChar()) {
+		COMPTIME_ERROR("LEXER", "[line %d] Invalid char detected on %c\n", scanner.line, *scanner.curr);
+	}
+}
+
 bool isAtEnd(void) {
 	return *scanner.curr == '\0';
 }
 
 void skip(void) {
+	cursorSafeteyCheck();
 	scanner.start++;
 }
 
 void advance(void) {
+	cursorSafeteyCheck();
 	if (!isAtEnd()) {
 		scanner.curr++;
 	}
@@ -327,23 +355,34 @@ Token_t checkKeyword(const char *suffix, const char *start, TokenType_e type) {
 	while (isAlphaNum(scanner.curr)) {
 		advance();
 	}
-	if (strncmp(suffix, start, (size_t)(scanner.curr - start)) == 0) {
+	/*
+			suffix = "lse"
+			comparing "else" against "els"
+			checkKeyword("lse", scanner.start + 1, TOKEN_ELSE)
+			scanner.curr - start ends up being 2
+			"ls" == "ls" is true
+			RESULT: need more than just strcmp'ing
+			SOLUTION: assert(scanner.curr - start == strlen(suffix))
+	*/
+	if ((size_t)(scanner.curr - start) == strlen(suffix) &&
+		strncmp(suffix, start, (size_t)(scanner.curr - start)) == 0) {
 		return makeToken(type);
 	}
 	return makeToken(TOKEN_IDENTIFIER);
 }
 
 Token_t string(void) {
+	scanner.scanningStringOrChar = true;
 	advance();
 	while (peek() != '"') {
 		if (isNewline()) {
 			COMPTIME_ERROR("LEXER", "[line %d] Unterminated string.", scanner.line);
-			exit(EXIT_FAILURE);
 		}
 		advance();
 	}
 	advance();
 	advance(); // bump past quote
+	scanner.scanningStringOrChar = false;
 
 	return makeToken(TOKEN_STRING);
 }
@@ -551,7 +590,8 @@ Token_t nextToken(void) {
 			if (isAlphaNum(scanner.start)) {
 				return makeIdentifier();
 			} else {
-				fprintf(stderr, "INVALID TOKEN: %s\n", scanner.start);
+				cursorSafeteyCheck();
+				fprintf(stderr, "INVALID SEQUENCE: %s\n", scanner.start);
 				exit(EXIT_FAILURE);
 			}
 		}
@@ -1144,12 +1184,16 @@ void varDecl(StmtList_t *stmts) {
 		parserConsume(TOKEN_EQUAL);
 		varDeclStmt->rhs = expression();
 	}
-	parserConsume(TOKEN_SEMICOLON);
+	if (parserCheck(TOKEN_SEMICOLON)) {
+		parserConsume(TOKEN_SEMICOLON);
+	} else {
+		COMPTIME_ERROR("PARSER", "[line %d] Variable declaration statement missing semicolon.", parser.curr->line);
+	}
 	addStmt(stmts, &varDeclStmt->stmt);
 }
 
 void block(StmtList_t *stmts) {
-	while (!parserCheck(TOKEN_CLOSE_BRACE)) {
+	while (!parserCheck(TOKEN_CLOSE_BRACE) && !parserCheck(TOKEN_TERMINAL)) {
 		if (parserCheck(TOKEN_OPEN_BRACE)) {
 			parserConsume(TOKEN_OPEN_BRACE);
 			block(stmts);
@@ -1157,7 +1201,11 @@ void block(StmtList_t *stmts) {
 			ReturnStmt_t *returnStmt = newReturnStmt();
 			parserConsume(TOKEN_RETURN);
 			returnStmt->expr = expression();
-			parserConsume(TOKEN_SEMICOLON);
+			if (parserCheck(TOKEN_SEMICOLON)) {
+				parserConsume(TOKEN_SEMICOLON);
+			} else {
+				COMPTIME_ERROR("PARSER", "[line %d] Return statement missing semicolon.", parser.curr->line);
+			}
 			addStmt(stmts, &returnStmt->stmt);
 		} else if (parserCheck(TOKEN_TYPE_INT) || parserCheck(TOKEN_TYPE_VOID)) {
 			varDecl(stmts);
@@ -1183,10 +1231,16 @@ void block(StmtList_t *stmts) {
 		} else {
 			ExprStmt_t *exprStmt = newExprStmt();
 			exprStmt->expr = expression();
-			parserConsume(TOKEN_SEMICOLON);
+			if (parserCheck(TOKEN_SEMICOLON)) {
+				parserConsume(TOKEN_SEMICOLON);
+			} else {
+				COMPTIME_ERROR("PARSER", "[line %d] Expression statement missing semicolon.", parser.curr->line);
+			}
 			addStmt(stmts, &exprStmt->stmt);
-			// COMPTIME_ERROR("PARSER", "[line %d] Unable to parse statement", parser.curr->line);
 		}
+	}
+	if (parserCheck(TOKEN_TERMINAL)) {
+		COMPTIME_ERROR("PARSER", "[line %d] Block missing closing brace.", parser.curr->line);
 	}
 }
 
@@ -1846,7 +1900,6 @@ void prettyPrintBinaryExpr(BinaryExpr_t *binExpr) {
 		}
 		default: {
 			COMPTIME_ERROR("PARSER", "[line %d] Invalid binary operator %d", parser.curr->line, binExpr->op);
-			exit(EXIT_FAILURE);
 		}
 	}
 	pprintf("%s BinaryExpr: %c\n", AST_BRANCH1, op);
@@ -1961,7 +2014,6 @@ void prettyPrintExpression(Expr_t *expr) {
 		}
 		default: {
 			COMPTIME_ERROR("PARSER", "Error while pretty printing");
-			exit(EXIT_FAILURE);
 		}
 	}
 }
