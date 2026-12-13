@@ -864,7 +864,6 @@ void assemble(const char *assembly, char *binary) {
 
 		<expr> ::= <comma> ;
 		<comma> ::= <assign> ("," <assign>)* ;
-		<assign> ;
 		<assign> ::= IDENTIFIER "=" <assign> | <ternary> ;
 		<ternary> ::= <logical_or> ("?" <ternary> ":" <ternary>)? ;
 		<logical_or> ::= <logical_and> ("||" <logical_and>)* ;
