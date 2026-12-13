@@ -104,6 +104,61 @@ typedef enum {
 	TOKEN_TERMINAL
 } TokenType_e;
 
+const char *tok2str[] = {
+    [TOKEN_TYPE_INT] = "TOKEN_TYPE_INT",
+    [TOKEN_TYPE_VOID] = "TOKEN_TYPE_VOID",
+    [TOKEN_OPEN_PAREN] = "TOKEN_OPEN_PAREN",
+    [TOKEN_CLOSE_PAREN] = "TOKEN_CLOSE_PAREN",
+    [TOKEN_OPEN_BRACE] = "TOKEN_OPEN_BRACE",
+    [TOKEN_CLOSE_BRACE] = "TOKEN_CLOSE_BRACE",
+    [TOKEN_OPEN_BRACKET] = "TOKEN_OPEN_BRACKET",
+    [TOKEN_CLOSE_BRACKET] = "TOKEN_CLOSE_BRACKET",
+    [TOKEN_SEMICOLON] = "TOKEN_SEMICOLON",
+    [TOKEN_COLON] = "TOKEN_COLON",
+    [TOKEN_DOT] = "TOKEN_DOT",
+    [TOKEN_ARROW] = "TOKEN_ARROW",
+    [TOKEN_QUESTIONMARK] = "TOKEN_QUESTIONMARK",
+    [TOKEN_COMMA] = "TOKEN_COMMA",
+    [TOKEN_PLUS_ASSIGN] = "TOKEN_PLUS_ASSIGN",
+    [TOKEN_PLUS_PLUS] = "TOKEN_PLUS_PLUS",
+    [TOKEN_MINUS_ASSIGN] = "TOKEN_MINUS_ASSIGN",
+    [TOKEN_MINUS_MINUS] = "TOKEN_MINUS_MINUS",
+    [TOKEN_DIV_ASSIGN] = "TOKEN_DIV_ASSIGN",
+    [TOKEN_MUL_ASSIGN] = "TOKEN_MUL_ASSIGN",
+    [TOKEN_EQUAL] = "TOKEN_EQUAL",
+    [TOKEN_EQUAL_EQUAL] = "TOKEN_EQUAL_EQUAL",
+    [TOKEN_GT] = "TOKEN_GT",
+    [TOKEN_GEQ] = "TOKEN_GEQ",
+    [TOKEN_LT] = "TOKEN_LT",
+    [TOKEN_LEQ] = "TOKEN_LEQ",
+    [TOKEN_NOT_EQUAL] = "TOKEN_NOT_EQUAL",
+    [TOKEN_BITWISE_NOT_ASSIGN] = "TOKEN_BITWISE_NOT_ASSIGN",
+    [TOKEN_LOGICAL_OR] = "TOKEN_LOGICAL_OR",
+    [TOKEN_BITWISE_OR_ASSIGN] = "TOKEN_BITWISE_OR_ASSIGN",
+    [TOKEN_BITWISE_OR] = "TOKEN_BITWISE_OR",
+    [TOKEN_LOGICAL_AND] = "TOKEN_LOGICAL_AND",
+    [TOKEN_BITWISE_AND] = "TOKEN_BITWISE_AND",
+    [TOKEN_BITWISE_AND_ASSIGN] = "TOKEN_BITWISE_AND_ASSIGN",
+    [TOKEN_BITWISE_XOR_ASSIGN] = "TOKEN_BITWISE_XOR_ASSIGN",
+    [TOKEN_BITWISE_XOR] = "TOKEN_BITWISE_XOR",
+    [TOKEN_BITSHIFT_LEFT] = "TOKEN_BITSHIFT_LEFT",
+    [TOKEN_BITSHIFT_RIGHT] = "TOKEN_BITSHIFT_RIGHT",
+    [TOKEN_MODULO] = "TOKEN_MODULO",
+    [TOKEN_RETURN] = "TOKEN_RETURN",
+    [TOKEN_IF] = "TOKEN_IF",
+    [TOKEN_ELSE] = "TOKEN_ELSE",
+    [TOKEN_NUM] = "TOKEN_NUM",
+    [TOKEN_IDENTIFIER] = "TOKEN_IDENTIFIER",
+    [TOKEN_PLUS] = "TOKEN_PLUS",
+    [TOKEN_MINUS] = "TOKEN_MINUS",
+    [TOKEN_STAR] = "TOKEN_STAR",
+    [TOKEN_SLASH] = "TOKEN_SLASH",
+    [TOKEN_BANG] = "TOKEN_BANG",
+    [TOKEN_BITWISE_NOT] = "TOKEN_BITWISE_NOT",
+    [TOKEN_STRING] = "TOKEN_STRING",
+    [TOKEN_TERMINAL] = "TOKEN_TERMINAL"
+};
+
 typedef struct {
 	TokenType_e type;
 	ssize_t len;
@@ -807,7 +862,9 @@ void assemble(const char *assembly, char *binary) {
 		<returnStmt> ::= "return" <expr> ";" ;
 		<ifStmt> ::= "if" "(" <expr> ")" "{" <statement> "}" ["else" "{" <statement> "}"] ;
 
-		<expr> ::= <assign> ;
+		<expr> ::= <comma> ;
+		<comma> ::= <assign> ("," <assign>)* ;
+		<assign> ;
 		<assign> ::= IDENTIFIER "=" <assign> | <ternary> ;
 		<ternary> ::= <logical_or> ("?" <ternary> ":" <ternary>)? ;
 		<logical_or> ::= <logical_and> ("||" <logical_and>)* ;
@@ -857,6 +914,7 @@ typedef enum {
 } ExprType_e;
 
 typedef enum {
+	COMMA,
 	PLUS,
 	MINUS,
 	MULTIPLY,
@@ -1250,9 +1308,31 @@ double makeDouble(void);
 	(op) == TOKEN_PLUS || (op) == TOKEN_MINUS || \
 	(op) == TOKEN_STAR || (op) == TOKEN_SLASH \
 )
-Expr_t *assign(void);
+
+Expr_t *comma(void);
 Expr_t *expression(void) {
-	return assign();
+	// return assign();
+	return comma();
+}
+
+BinaryExpr_t *newBinaryExpr(Operator_e opType) {
+	BinaryExpr_t *binExpr = (BinaryExpr_t *)malloc(sizeof(BinaryExpr_t));
+	binExpr->header.type = BINOP;
+	binExpr->op = opType;
+	return binExpr;
+}
+
+Expr_t *assign(void);
+Expr_t *comma(void) {
+	Expr_t *expr = assign();
+	while (parserCheck(TOKEN_COMMA)) {
+		parserConsume(TOKEN_COMMA);
+		BinaryExpr_t *commaExpr = newBinaryExpr(COMMA);
+		commaExpr->L_op = expr;
+		commaExpr->R_op = assign();
+		expr = (Expr_t *)commaExpr;
+	}
+	return expr;
 }
 
 AssignExpr_t *newAssignExpr(void) {
@@ -1298,13 +1378,6 @@ Expr_t *ternary(void) {
 		expr = (Expr_t *)ternaryExpr;
 	}
 	return expr;
-}
-
-BinaryExpr_t *newBinaryExpr(Operator_e opType) {
-	BinaryExpr_t *binExpr = (BinaryExpr_t *)malloc(sizeof(BinaryExpr_t));
-	binExpr->header.type = BINOP;
-	binExpr->op = opType;
-	return binExpr;
 }
 
 Expr_t *logical_and(void);
@@ -1552,7 +1625,7 @@ ArgList_t *arguments(void) {
 		return arguments;
 	}
 	while (1) {
-		Expr_t *arg = expression();
+		Expr_t *arg = assign();  // avoid ambiguity with comma operator
 		addArg(arguments, arg);
 		if (parserCheck(TOKEN_CLOSE_PAREN)) {
 			parserConsume(TOKEN_CLOSE_PAREN);
@@ -1615,13 +1688,13 @@ Expr_t *primary(void) {
 		return expr;
 	}
 
-	COMPTIME_ERROR("PARSER", "[line %d] Expected primary type expression but parsed %d", parser.curr->line, parser.curr->type);
+	COMPTIME_ERROR("PARSER", "[line %d] Expected primary type expression but parsed %s", parser.curr->line, tok2str[parser.curr->type]);
 	exit(EXIT_FAILURE);
 }
 
 Operator_e getOperator(void) {
 	if (!IS_OPERATOR(parser.curr->type)) {
-		COMPTIME_ERROR("PARSER", "[line %d] Expected an operator while attempting to parse binary expression but parsed %d", parser.curr->line, parser.curr->type);
+		COMPTIME_ERROR("PARSER", "[line %d] Expected an operator while attempting to parse binary expression but parsed %s", parser.curr->line, tok2str[parser.curr->type]);
 	} else {
 		switch (parser.curr->type) {
 			case TOKEN_PLUS: return PLUS;
@@ -1629,7 +1702,7 @@ Operator_e getOperator(void) {
 			case TOKEN_STAR: return MULTIPLY;
 			case TOKEN_SLASH: return DIVIDE;
 			default: {
-				COMPTIME_ERROR("PARSER", "[line %d] Expected an operator while attempting to parse binary expression but parsed %d", parser.curr->line, parser.curr->type);
+				COMPTIME_ERROR("PARSER", "[line %d] Expected an operator while attempting to parse binary expression but parsed %s", parser.curr->line, tok2str[parser.curr->type]);
 			}
 		}
 	}
@@ -1898,6 +1971,10 @@ void prettyPrintBinaryExpr(BinaryExpr_t *binExpr) {
 			op = '%';
 			break;
 		}
+		case COMMA: {
+			op = ',';
+			break;
+		}
 		default: {
 			COMPTIME_ERROR("PARSER", "[line %d] Invalid binary operator %d", parser.curr->line, binExpr->op);
 		}
@@ -2096,7 +2173,7 @@ void parserConsume(TokenType_e type) {
 	if (parserCheck(type)) {
 		parserBump();
 	} else {
-		COMPTIME_ERROR("PARSER", "[line %d] Expected token type %d but received %d", parser.curr->line, type, parser.curr->type);
+		COMPTIME_ERROR("PARSER", "[line %d] Expected token type %d but received %s", parser.curr->line, type, tok2str[parser.curr->type]);
 	}
 }
 
@@ -2104,7 +2181,7 @@ void parserConsumeType(void) {
 	if (parserCheck(TOKEN_TYPE_INT) || parserCheck(TOKEN_TYPE_VOID)) {
 		parserBump();
 	} else {
-		COMPTIME_ERROR("PARSER", "[line %d] Expected 'INT' or 'VOID' type token but received %d", parser.curr->line, parser.curr->type);
+		COMPTIME_ERROR("PARSER", "[line %d] Expected 'INT' or 'VOID' type token but received %s", parser.curr->line, tok2str[parser.curr->type]);
 	}
 }
 
