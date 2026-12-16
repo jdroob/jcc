@@ -101,6 +101,7 @@ typedef enum {
 	TOKEN_BANG,
 	TOKEN_BITWISE_NOT,
 	TOKEN_STRING,
+	TOKEN_CHAR,
 	TOKEN_TERMINAL
 } TokenType_e;
 
@@ -156,6 +157,7 @@ const char *tok2str[] = {
     [TOKEN_BANG] = "TOKEN_BANG",
     [TOKEN_BITWISE_NOT] = "TOKEN_BITWISE_NOT",
     [TOKEN_STRING] = "TOKEN_STRING",
+    [TOKEN_CHAR] = "TOKEN_CHAR",
     [TOKEN_TERMINAL] = "TOKEN_TERMINAL"
 };
 
@@ -426,12 +428,13 @@ Token_t checkKeyword(const char *suffix, const char *start, TokenType_e type) {
 	return makeToken(TOKEN_IDENTIFIER);
 }
 
-Token_t string(void) {
+Token_t strOrChar(TokenType_e tokType) {
 	scanner.scanningStringOrChar = true;
+	char delim = tokType == TOKEN_STRING ? '"' : '\'';
 	advance();
-	while (peek() != '"') {
+	while (peek() != delim) {
 		if (isNewline()) {
-			COMPTIME_ERROR("LEXER", "[line %d] Unterminated string.", scanner.line);
+			COMPTIME_ERROR("LEXER", "[line %d] Unterminated string or char.", scanner.line);
 		}
 		advance();
 	}
@@ -439,7 +442,7 @@ Token_t string(void) {
 	advance(); // bump past quote
 	scanner.scanningStringOrChar = false;
 
-	return makeToken(TOKEN_STRING);
+	return makeToken(tokType);
 }
 
 // --- lexer entry points ---
@@ -475,7 +478,10 @@ Token_t nextToken(void) {
 	}
 	switch(*scanner.start) {
 		case '"': {
-			return string();
+			return strOrChar(TOKEN_STRING);
+		}
+		case '\'': {
+			return strOrChar(TOKEN_CHAR);
 		}
 		case 'e': {
 			return checkKeyword("lse", scanner.curr + 1, TOKEN_ELSE);
@@ -878,13 +884,18 @@ void assemble(const char *assembly, char *binary) {
 		<unary> ::= ("!" | "-" | "~" | "*") <unary> | <postfix> ;
 		<postfix> ::= (IDENTIFIER | <call>) ("++" | "--" | "[" <expr> "]" | "." IDENTIFIER | "->" IDENTIFIER) | <call> ;
 		<call> ::= <primary> ( "(" arguments? ")" ) | <primary> ;
-		<primary> ::= NUMBER | STRING | ARRAY_LITERAL | "(" <expr> ")" ;
+		<primary> ::= NUMBER | STRING | CHAR | ARRAY_LITERAL | "(" <expr> ")" ;
 
 */
 
 typedef enum {
 	INT,
-	VOID
+	UINT,
+	CHAR,
+	UCHAR,
+	LONG,
+	LONGLONG,
+	VOID,
 } Type_e;
 
 typedef struct {
@@ -902,6 +913,8 @@ typedef enum {
 	NUMBER,
 	IDENTIFIER,
 	STRING,
+	CHAR_LITERAL,
+	ARRAY_LITERAL,
 	BINOP,
 	TERNOP,
 	UNOP,
@@ -1041,8 +1054,8 @@ typedef struct {
 typedef struct {
 	Stmt_t stmt;
 	Expr_t *ifCond;
-	BlockStmt_t thenStmt;
-	BlockStmt_t elseStmt;
+	StmtList_t *thenStmt;
+	StmtList_t *elseStmt;
 } IfStmt_t;
 
 typedef struct {
@@ -1160,7 +1173,7 @@ VarDeclStmt_t *newVarDeclStmt(void) {
 IfStmt_t *newIfStmt(void) {
 	IfStmt_t *ifStmt = (IfStmt_t *)malloc(sizeof(IfStmt_t));
 	ifStmt->stmt.type = IF;
-	ifStmt->thenStmt.stmt.type = BLOCK;
+	ifStmt->thenStmt = createStmtList();
 	return ifStmt;
 }
 
@@ -1274,14 +1287,14 @@ void block(StmtList_t *stmts) {
 			ifStmt->ifCond = expression();
 			parserConsume(TOKEN_CLOSE_PAREN);
 			parserConsume(TOKEN_OPEN_BRACE);
-			block(&ifStmt->thenStmt.stmts);
+			block(ifStmt->thenStmt);
 			parserConsume(TOKEN_CLOSE_BRACE);
 			if (parserCheck(TOKEN_ELSE)) {
 				parserConsume(TOKEN_ELSE);
 				ifStmt->stmt.type = IF_ELSE;
-				ifStmt->elseStmt.stmt.type = BLOCK;
+				ifStmt->elseStmt = createStmtList();
 				parserConsume(TOKEN_OPEN_BRACE);
-				block(&ifStmt->elseStmt.stmts);
+				block(ifStmt->elseStmt);
 				parserConsume(TOKEN_CLOSE_BRACE);
 			}
 			addStmt(stmts, &ifStmt->stmt);
@@ -1570,11 +1583,11 @@ Expr_t *postfix(void) {
 	return expr;
 }
 
-typedef struct ArgList_t ArgList_t;
+typedef struct ExprList_t ExprList_t;
 typedef struct {
 	Expr_t header;
 	Expr_t *callee;
-	ArgList_t *args;
+	ExprList_t *args;
 } CallExpr_t;
 
 CallExpr_t *newCallExpr(void) {
@@ -1583,56 +1596,61 @@ CallExpr_t *newCallExpr(void) {
 	return callExpr;
 }
 
-struct ArgList_t {
+struct ExprList_t {
 	size_t len;
 	size_t capacity;
-	Expr_t **args;
+	Expr_t **exprs;
 };
 
-ArgList_t *createArgList(void) {
-	ArgList_t *argList = (ArgList_t *)malloc(sizeof(ArgList_t));
-	argList->len = argList->capacity = 0;
-	argList->args = NULL;
-	return argList;
+typedef struct {
+	Expr_t header;
+	ExprList_t *elements;
+} ArrayLiteral_t;
+
+ExprList_t *createExprList(void) {
+	ExprList_t *exprList = (ExprList_t *)malloc(sizeof(ExprList_t));
+	exprList->len = exprList->capacity = 0;
+	exprList->exprs = NULL;
+	return exprList;
 }
 
-bool addArg(ArgList_t *argList, Expr_t *expr) {
-	if (argList->len >= argList->capacity) {
-		ssize_t oldCap = (ssize_t)argList->capacity;
+bool addExpr(ExprList_t *exprList, Expr_t *expr) {
+	if (exprList->len >= exprList->capacity) {
+		ssize_t oldCap = (ssize_t)exprList->capacity;
 		if (oldCap <= 0) {
-			argList->capacity = 8;
-			argList->len = 0;
+			exprList->capacity = 8;
+			exprList->len = 0;
 		} else {
-			argList->capacity *= 2;
+			exprList->capacity *= 2;
 		}
-		Expr_t **list = (Expr_t **)realloc(argList->args, (size_t)argList->capacity * sizeof(Expr_t *));
+		Expr_t **list = (Expr_t **)realloc(exprList->exprs, (size_t)exprList->capacity * sizeof(Expr_t *));
 		if (!list) {
 			perror(": addExpr::realloc");
 			// exit(EXIT_FAILURE);
 			return false;
 		}
-		argList->args = list;
+		exprList->exprs = list;
 	}
-	argList->args[argList->len++] = expr;
+	exprList->exprs[exprList->len++] = expr;
 	return true;
 }
 
-ArgList_t *arguments(void) {
-	ArgList_t *arguments = createArgList();
-	if (parserCheck(TOKEN_CLOSE_PAREN)) {
-		parserConsume(TOKEN_CLOSE_PAREN);
-		return arguments;
+ExprList_t *parseExprList(TokenType_e terminalToken) {
+	ExprList_t *exprs = createExprList();
+	if (parserCheck(terminalToken)) {
+		parserConsume(terminalToken);
+		return exprs;
 	}
 	while (1) {
-		Expr_t *arg = assign();  // avoid ambiguity with comma operator
-		addArg(arguments, arg);
-		if (parserCheck(TOKEN_CLOSE_PAREN)) {
-			parserConsume(TOKEN_CLOSE_PAREN);
+		Expr_t *expr = assign();  // avoid ambiguity with comma operator
+		addExpr(exprs, expr);
+		if (parserCheck(terminalToken)) {
+			parserConsume(terminalToken);
 			break;
 		}
 		parserConsume(TOKEN_COMMA);
 	}
-	return arguments;
+	return exprs;
 }
 
 Expr_t *primary(void);
@@ -1642,20 +1660,21 @@ Expr_t *call(void) {
 		parserConsume(TOKEN_OPEN_PAREN);
 		CallExpr_t *callExpr = newCallExpr();
 		callExpr->callee = expr;
-		callExpr->args = arguments();
+		callExpr->args = parseExprList(TOKEN_CLOSE_PAREN);
 		expr = (Expr_t *)callExpr;
 	}
 	return expr;
 }
 
-char *makeString(void) {
-	char *str = (char *)malloc((size_t)(parser.curr->len + 2));
-	str[parser.curr->len] = '\0';
-	strncpy(str, parser.curr->start, (size_t)(parser.curr->len));
-	return str;	
+char *newStrOrChar(void) {
+	char *strOrChar = (char *)malloc((size_t)(parser.curr->len + 2));
+	strOrChar[parser.curr->len] = '\0';
+	strncpy(strOrChar, parser.curr->start, (size_t)(parser.curr->len));
+	return strOrChar;	
 }
 
-Expr_t *makeLiteral(ExprType_e type) {
+void parserConsumeStrOrChar(void);
+Expr_t *newLiteralExpr(ExprType_e type) {
 	Expr_t *expr = newExpr(type);
 	if (type == NUMBER) {
 		expr->val.num = makeDouble();
@@ -1663,12 +1682,12 @@ Expr_t *makeLiteral(ExprType_e type) {
 		return expr;
 	}
 
-	expr->val.str = makeString();
-	parserConsume(TOKEN_STRING);
+	expr->val.str = newStrOrChar();
+	parserConsumeStrOrChar();
 	return expr;
 }
 
-Expr_t *makeIdentifierExpr(void) {
+Expr_t *newIdentifierExpr(void) {
 	IdentifierExpr_t *identifierExpr = (IdentifierExpr_t *)malloc(sizeof(IdentifierExpr_t));
 	identifierExpr->header.type = IDENTIFIER;
 	identifierExpr->identifier = parser.curr;
@@ -1676,15 +1695,29 @@ Expr_t *makeIdentifierExpr(void) {
 	return (Expr_t *)identifierExpr;
 }
 
+Expr_t *newArrayLiteralExpr(ExprList_t *elements) {
+	ArrayLiteral_t *arrayLiteral = (ArrayLiteral_t *)malloc(sizeof(ArrayLiteral_t));
+	arrayLiteral->header.type = ARRAY_LITERAL;
+	arrayLiteral->elements = elements;
+	return (Expr_t *)arrayLiteral;
+}
+
 Expr_t *primary(void) {
-	if (parserCheck(TOKEN_NUM)) return makeLiteral(NUMBER);
-	if (parserCheck(TOKEN_STRING)) return makeLiteral(STRING);
-	if (parserCheck(TOKEN_IDENTIFIER)) return makeIdentifierExpr();
+	if (parserCheck(TOKEN_NUM)) return newLiteralExpr(NUMBER);
+	if (parserCheck(TOKEN_STRING)) return newLiteralExpr(STRING);
+	if (parserCheck(TOKEN_CHAR)) return newLiteralExpr(CHAR_LITERAL);
+	if (parserCheck(TOKEN_IDENTIFIER)) return newIdentifierExpr();
 	if (parserCheck(TOKEN_OPEN_PAREN)) {
 		parserConsume(TOKEN_OPEN_PAREN);
 		Expr_t *expr = expression();
 		parserConsume(TOKEN_CLOSE_PAREN);
 		return expr;
+	}
+	if (parserCheck(TOKEN_OPEN_BRACE)) {
+		parserConsume(TOKEN_OPEN_BRACE);
+		return newArrayLiteralExpr(parseExprList(TOKEN_CLOSE_BRACE));
+		// ArrayLiteral_t *arrayLiteral = (ArrayLiteral_t *)newArrayLiteralExpr(parseExprList(TOKEN_CLOSE_BRACE));
+		// return (Expr_t *)arrayLiteral;
 	}
 
 	COMPTIME_ERROR("PARSER", "[line %d] Expected primary type expression but parsed %s", parser.curr->line, tok2str[parser.curr->type]);
@@ -1995,7 +2028,7 @@ void prettyPrintCallExpr(CallExpr_t *callExpr) {
 	pprintf("%s Args:\n", AST_BRANCH1);
 	indentation++;
 	for (unsigned i=0; i<callExpr->args->len; i++) {
-		prettyPrintExpression(callExpr->args->args[i]);
+		prettyPrintExpression(callExpr->args->exprs[i]);
 	}
 	indentation--;
 }
@@ -2042,6 +2075,22 @@ void prettyPrintStringExpr(Expr_t *str) {
 	pprintf("%s StringExpr: %s\n", AST_BRANCH2, str->val.str);
 }
 
+void prettyPrintCharExpr(Expr_t *charExpr) {
+	pprintf("%s CharExpr: %s\n", AST_BRANCH2, charExpr->val.str);
+}
+
+void prettyPrintArrayLiteralExpr(ArrayLiteral_t *arrayLiteral) {
+	pprintf("%s ArrayLiteralExpr:\n", AST_BRANCH1);
+	indentation++;
+	for (unsigned i=0; i<arrayLiteral->elements->len; i++) {
+		pprintf("%s Element %u:\n", AST_BRANCH2, i);
+		indentation++;
+		prettyPrintExpression(arrayLiteral->elements->exprs[i]);
+		indentation--;
+	}
+	indentation--;
+}
+
 void prettyPrintNumExpr(Expr_t *num) {
 	pprintf("%s NumExpr: %g\n", AST_BRANCH2, num->val.num);
 }
@@ -2082,6 +2131,14 @@ void prettyPrintExpression(Expr_t *expr) {
 		}
 		case STRING: {
 			prettyPrintStringExpr(expr);
+			break;
+		}
+		case CHAR_LITERAL: {
+			prettyPrintCharExpr(expr);
+			break;
+		}
+		case ARRAY_LITERAL: {
+			prettyPrintArrayLiteralExpr((ArrayLiteral_t *)expr);
 			break;
 		}
 		case NUMBER: {
@@ -2172,7 +2229,7 @@ void parserConsume(TokenType_e type) {
 	if (parserCheck(type)) {
 		parserBump();
 	} else {
-		COMPTIME_ERROR("PARSER", "[line %d] Expected token type %d but received %s", parser.curr->line, type, tok2str[parser.curr->type]);
+		COMPTIME_ERROR("PARSER", "[line %d] Expected token type %s but received %s", parser.curr->line, tok2str[type], tok2str[parser.curr->type]);
 	}
 }
 
@@ -2184,6 +2241,13 @@ void parserConsumeType(void) {
 	}
 }
 
+void parserConsumeStrOrChar(void) {
+	if (parserCheck(TOKEN_STRING) || parserCheck(TOKEN_CHAR)) {
+		parserBump();
+	} else {
+		COMPTIME_ERROR("PARSER", "[line %d] Expected TOKEN_STRING or TOKEN_CHAR but received %s", parser.curr->line, tok2str[parser.curr->type]);
+	}
+}
 // ======
 // driver
 int main(int argc, char *argv[]) {
