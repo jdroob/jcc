@@ -50,7 +50,13 @@ void usage(void) {
 
 // --- types ---
 typedef enum {
+	TOKEN_TYPE_CHAR,
+	TOKEN_TYPE_SHORT,
 	TOKEN_TYPE_INT,
+	TOKEN_TYPE_LONG,
+	TOKEN_TYPE_UNSIGNED,
+	TOKEN_TYPE_FLOAT,
+	TOKEN_TYPE_DOUBLE,
 	TOKEN_TYPE_VOID,
 	TOKEN_OPEN_PAREN,
 	TOKEN_CLOSE_PAREN,
@@ -106,7 +112,13 @@ typedef enum {
 } TokenType_e;
 
 const char *tok2str[] = {
+    [TOKEN_TYPE_CHAR] = "TOKEN_TYPE_CHAR",
+    [TOKEN_TYPE_SHORT] = "TOKEN_TYPE_SHORT",
     [TOKEN_TYPE_INT] = "TOKEN_TYPE_INT",
+    [TOKEN_TYPE_LONG] = "TOKEN_TYPE_LONG",
+    [TOKEN_TYPE_UNSIGNED] = "TOKEN_TYPE_UNSIGNED",
+    [TOKEN_TYPE_FLOAT] = "TOKEN_TYPE_FLOAT",
+    [TOKEN_TYPE_DOUBLE] = "TOKEN_TYPE_DOUBLE",
     [TOKEN_TYPE_VOID] = "TOKEN_TYPE_VOID",
     [TOKEN_OPEN_PAREN] = "TOKEN_OPEN_PAREN",
     [TOKEN_CLOSE_PAREN] = "TOKEN_CLOSE_PAREN",
@@ -483,8 +495,17 @@ Token_t nextToken(void) {
 		case '\'': {
 			return strOrChar(TOKEN_CHAR);
 		}
+		case 'c': {
+			return checkKeyword("har", scanner.curr + 1, TOKEN_TYPE_CHAR);
+		}
+		case 'd': {
+			return checkKeyword("ouble", scanner.curr + 1, TOKEN_TYPE_DOUBLE);
+		}
 		case 'e': {
 			return checkKeyword("lse", scanner.curr + 1, TOKEN_ELSE);
+		}
+		case 'f': {
+			return checkKeyword("loat", scanner.curr + 1, TOKEN_TYPE_FLOAT);
 		}
 		case 'i': {
 			if (peek() == 'f') {
@@ -492,8 +513,17 @@ Token_t nextToken(void) {
 			}
 			return checkKeyword("nt", scanner.curr + 1, TOKEN_TYPE_INT);
 		}
+		case 'l': {
+			return checkKeyword("ong", scanner.curr + 1, TOKEN_TYPE_LONG);
+		}
 		case 'r': {
 			return checkKeyword("eturn", scanner.curr + 1, TOKEN_RETURN);
+		}
+		case 's': {
+			return checkKeyword("hort", scanner.curr + 1, TOKEN_TYPE_SHORT);
+		}
+		case 'u': {
+			return checkKeyword("nsigned", scanner.curr + 1, TOKEN_TYPE_UNSIGNED);
 		}
 		case 'v': {
 			return checkKeyword("oid", scanner.curr + 1, TOKEN_TYPE_VOID);
@@ -661,8 +691,32 @@ Token_t nextToken(void) {
 
 void printToken(Token_t tok) {
 	switch(tok.type) {
+		case TOKEN_TYPE_CHAR: {
+			printf("[line %d] TOKEN: TOKEN_TYPE_CHAR: %.*s\n", tok.line, (int)tok.len, tok.start);
+			break;
+		}
+		case TOKEN_TYPE_SHORT: {
+			printf("[line %d] TOKEN: TOKEN_TYPE_SHORT: %.*s\n", tok.line, (int)tok.len, tok.start);
+			break;
+		}
 		case TOKEN_TYPE_INT: {
 			printf("[line %d] TOKEN: TOKEN_TYPE_INT: %.*s\n", tok.line, (int)tok.len, tok.start);
+			break;
+		}
+		case TOKEN_TYPE_LONG: {
+			printf("[line %d] TOKEN: TOKEN_TYPE_LONG: %.*s\n", tok.line, (int)tok.len, tok.start);
+			break;
+		}
+		case TOKEN_TYPE_UNSIGNED: {
+			printf("[line %d] TOKEN: TOKEN_TYPE_UNSIGNED: %.*s\n", tok.line, (int)tok.len, tok.start);
+			break;
+		}
+		case TOKEN_TYPE_FLOAT: {
+			printf("[line %d] TOKEN: TOKEN_TYPE_FLOAT: %.*s\n", tok.line, (int)tok.len, tok.start);
+			break;
+		}
+		case TOKEN_TYPE_DOUBLE: {
+			printf("[line %d] TOKEN: TOKEN_TYPE_DOUBLE: %.*s\n", tok.line, (int)tok.len, tok.start);
 			break;
 		}
 		case TOKEN_TYPE_VOID: {
@@ -889,17 +943,39 @@ void assemble(const char *assembly, char *binary) {
 */
 
 typedef enum {
-	INT,
-	UINT,
 	CHAR,
 	UCHAR,
+	SHORT,
+	USHORT,
+	INT,
+	UINT,
 	LONG,
+	ULONG,
 	LONGLONG,
+	ULONGLONG,
+	FLOAT,
+	DOUBLE,
 	VOID,
-} Type_e;
+} CType_e;
+
+const char *ctype2str[] = {
+	[CHAR] = "char",
+	[UCHAR] = "unsigned char",
+	[SHORT] = "short",
+	[USHORT] = "unsigned short",
+	[INT] = "int",
+	[UINT] = "unsigned int",
+	[LONG] = "long",
+	[ULONG] = "unsigned long",
+	[LONGLONG] = "long long",
+	[ULONGLONG] = "unsigned long long",
+	[FLOAT] = "float",
+	[DOUBLE] = "double",
+	[VOID] = "void"
+};
 
 typedef struct {
-	Type_e type;
+	CType_e type;
 	Token_t identifier;
 } Param_t;
 
@@ -1019,7 +1095,6 @@ typedef enum {
 	VAR_DECL,
 	IF,
 	IF_ELSE,
-	BLOCK,
 	EXPR
 } StmtType_e;
 
@@ -1036,7 +1111,7 @@ struct Stmt_t {
 
 typedef struct {
 	Stmt_t stmt;
-	Type_e type;
+	CType_e type;
 	Token_t *identifier;
 	Expr_t *rhs;
 } VarDeclStmt_t;
@@ -1048,11 +1123,6 @@ typedef struct {
 
 typedef struct {
 	Stmt_t stmt;
-	StmtList_t stmts;
-} BlockStmt_t;
-
-typedef struct {
-	Stmt_t stmt;
 	Expr_t *ifCond;
 	StmtList_t *thenStmt;
 	StmtList_t *elseStmt;
@@ -1060,7 +1130,7 @@ typedef struct {
 
 typedef struct {
 	Stmt_t stmt;
-	Type_e returnType;
+	CType_e returnType;
 	Token_t name;
 	ParamList_t *params;
 	StmtList_t *body;
@@ -1072,6 +1142,7 @@ typedef struct {
 } ExprStmt_t;
 
 typedef struct {
+	unsigned scopeDepth;
 	const Token_t *start;
 	const Token_t *curr;
 	StmtList_t *stmts;
@@ -1148,6 +1219,7 @@ bool addStmt(StmtList_t *list, Stmt_t *stmt) {
 void initParser(void) {
 	parser.start = parser.curr = scanner.tokens->tokens;
 	parser.stmts = createStmtList();
+	parser.scopeDepth = 0;
 }
 
 FuncDef_t *newFuncDef(void) {
@@ -1195,12 +1267,14 @@ void parserConsumeType(void);
 void parserConsume(TokenType_e type);
 void params(FuncDef_t *funcDef);
 void body(StmtList_t *stmts);
+bool parserCheckCType(void);
+CType_e getCType(void);
 void function(void) {
+	parser.scopeDepth++;
 	FuncDef_t *funcDef = newFuncDef();
-	if (parserCheck(TOKEN_TYPE_INT) || parserCheck(TOKEN_TYPE_VOID)) {
-		funcDef->returnType = parserCheck(TOKEN_TYPE_INT) ? INT : VOID;
+	if (parserCheckCType()) {
+		funcDef->returnType = getCType();
 	}
-	parserConsumeType();
 	if (parserCheck(TOKEN_IDENTIFIER)) {
 		funcDef->name = *parser.curr;
 	}
@@ -1214,6 +1288,7 @@ void function(void) {
 	parserConsume(TOKEN_CLOSE_BRACE);
 
 	addStmt(parser.stmts, &funcDef->stmt);
+	parser.scopeDepth--;
 }
 
 void block(StmtList_t *stmts);
@@ -1224,17 +1299,40 @@ void body(StmtList_t *stmts) {
 TokenType_e parserPeek(void);
 TokenType_e parserPeekN(unsigned N);
 bool isGlobalVar(void) {
-	if (parserCheck(TOKEN_TYPE_INT) || parserCheck(TOKEN_TYPE_VOID)) {
-		if (parserPeek() == TOKEN_IDENTIFIER) {
-			if (parserPeekN(2) == TOKEN_EQUAL || parserPeekN(2) == TOKEN_SEMICOLON) {
-				return true;
+	if (parserCheckCType()) {
+		unsigned lookAhead = 1;
+		for (;;) {
+			TokenType_e lookAheadType = parserPeekN(lookAhead);
+			switch (lookAheadType) {
+				case TOKEN_OPEN_PAREN: {
+					// function pointer
+					return true;
+				}
+				case TOKEN_IDENTIFIER: {
+					if (parserPeekN(lookAhead + 1) == TOKEN_OPEN_PAREN) {
+						// function definition or declaration
+						return false;
+					}
+					return true;
+				}
+				// NOTE: this is NOT a long-term solution
+				// will need to handle all types of global declarators properly soon
+				// probably want to just move that parsing logic to parse()
+				// I don't think there will be a simple way to look ahead and determine if it's a function
+				// like we're trying to do now
 			}
+			lookAhead++;
 		}
+		// if (parserPeek() == TOKEN_IDENTIFIER) {
+			// if (parserPeekN(2) == TOKEN_EQUAL || parserPeekN(2) == TOKEN_SEMICOLON) {
+			// 	return true;
+			// }
+		// }
 	}
 	return false;
 }
 bool isFunction(void) {
-	if (parserCheck(TOKEN_TYPE_INT) || parserCheck(TOKEN_TYPE_VOID)) {
+	if (parserCheckCType()) {
 		if (parserPeek() == TOKEN_IDENTIFIER) {
 			if (parserPeekN(2) == TOKEN_OPEN_PAREN) {
 				return true;
@@ -1247,7 +1345,7 @@ bool isFunction(void) {
 Expr_t *expression(void);
 void varDecl(StmtList_t *stmts) {
 	VarDeclStmt_t *varDeclStmt = newVarDeclStmt();
-	varDeclStmt->type = parserCheck(TOKEN_TYPE_INT) ? (parserConsume(TOKEN_TYPE_INT), INT) : (parserConsume(TOKEN_TYPE_VOID), VOID);
+	varDeclStmt->type = getCType();
 	varDeclStmt->identifier = (Token_t *)parser.curr;
 	parserConsume(TOKEN_IDENTIFIER);
 	if (parserCheck(TOKEN_EQUAL)) {
@@ -1263,10 +1361,12 @@ void varDecl(StmtList_t *stmts) {
 }
 
 void block(StmtList_t *stmts) {
+	parser.scopeDepth++;
 	while (!parserCheck(TOKEN_CLOSE_BRACE) && !parserCheck(TOKEN_TERMINAL)) {
 		if (parserCheck(TOKEN_OPEN_BRACE)) {
 			parserConsume(TOKEN_OPEN_BRACE);
 			block(stmts);
+			parserConsume(TOKEN_CLOSE_BRACE);
 		} else if (parserCheck(TOKEN_RETURN)) {
 			ReturnStmt_t *returnStmt = newReturnStmt();
 			parserConsume(TOKEN_RETURN);
@@ -1277,7 +1377,7 @@ void block(StmtList_t *stmts) {
 				COMPTIME_ERROR("PARSER", "[line %d] Return statement missing semicolon.", parser.curr->line);
 			}
 			addStmt(stmts, &returnStmt->stmt);
-		} else if (parserCheck(TOKEN_TYPE_INT) || parserCheck(TOKEN_TYPE_VOID)) {
+		} else if (parserCheckCType()) {
 			varDecl(stmts);
 		}
 		else if (parserCheck(TOKEN_IF)) {
@@ -1312,6 +1412,7 @@ void block(StmtList_t *stmts) {
 	if (parserCheck(TOKEN_TERMINAL)) {
 		COMPTIME_ERROR("PARSER", "[line %d] Block missing closing brace.", parser.curr->line);
 	}
+	parser.scopeDepth--;
 }
 
 TokenType_e parserPeek(void);
@@ -1323,7 +1424,6 @@ double makeDouble(void);
 
 Expr_t *comma(void);
 Expr_t *expression(void) {
-	// return assign();
 	return comma();
 }
 
@@ -1716,8 +1816,6 @@ Expr_t *primary(void) {
 	if (parserCheck(TOKEN_OPEN_BRACE)) {
 		parserConsume(TOKEN_OPEN_BRACE);
 		return newArrayLiteralExpr(parseExprList(TOKEN_CLOSE_BRACE));
-		// ArrayLiteral_t *arrayLiteral = (ArrayLiteral_t *)newArrayLiteralExpr(parseExprList(TOKEN_CLOSE_BRACE));
-		// return (Expr_t *)arrayLiteral;
 	}
 
 	COMPTIME_ERROR("PARSER", "[line %d] Expected primary type expression but parsed %s", parser.curr->line, tok2str[parser.curr->type]);
@@ -1754,10 +1852,9 @@ void params(FuncDef_t *funcDef) {
 			break;
 		}
 		Param_t param;
-		if (parserCheck(TOKEN_TYPE_INT) || parserCheck(TOKEN_TYPE_VOID)) {
-			param.type = parserCheck(TOKEN_TYPE_INT) ? INT : VOID;
+		if (parserCheckCType()) {
+			param.type = getCType();
 		}
-		parserConsumeType();
 		if (parserCheck(TOKEN_IDENTIFIER)) {
 			param.identifier = *parser.curr;	
 		}
@@ -1776,7 +1873,12 @@ bool parse(void) {
 
 	while (!parserCheck(TOKEN_TERMINAL)) {
 		// <program> ::= <function>* ;
-		if (parserCheck(TOKEN_TYPE_INT) || parserCheck(TOKEN_TYPE_VOID)) {
+		// TODO: completely rewrite this logic
+		// need to handle all types of complex
+		// global declarators
+		// ...
+		// currently only handling global vars and function defs
+		if (parserCheckCType()) {
 			if (isGlobalVar()) {
 				varDecl(parser.stmts);
 			} else if (isFunction()) {
@@ -1812,15 +1914,16 @@ unsigned indentation = 0;
 	printf(fmt, ##__VA_ARGS__); \
 }
 
+const char *getCTypeStr(CType_e type);
 void prettyPrintExpression(Expr_t *);
 void prettyPrintParam(Param_t *param) {
-	pprintf("%s Param: %s %.*s\n", AST_BRANCH1, param->type == INT ? "int" : "void", (int)param->identifier.len, param->identifier.start); // TODO: replace me with a func when too many types for ternary
+	pprintf("%s Param: %s %.*s\n", AST_BRANCH1, getCTypeStr(param->type), (int)param->identifier.len, param->identifier.start); // TODO: replace me with a func when too many types for ternary
 }
 void prettyPrintStmt(Stmt_t *stmt);
 void prettyPrintFuncDef(FuncDef_t *funcDef) {
 	pprintf("FunctionDef '%.*s'\n", (int)funcDef->name.len, funcDef->name.start);
 	indentation++;
-	pprintf("%s ReturnType: %s\n", AST_BRANCH1, funcDef->returnType == INT ? "int" : "void"); // TODO: replace me with a func when too many types for ternary
+	pprintf("%s ReturnType: %s\n", AST_BRANCH1, getCTypeStr(funcDef->returnType)); // TODO: replace me with a func when too many types for ternary
 	for (ssize_t i=0; i<funcDef->params->len; ++i) {
 		prettyPrintParam(&funcDef->params->params[i]);
 	}
@@ -1830,6 +1933,10 @@ void prettyPrintFuncDef(FuncDef_t *funcDef) {
 	indentation--;
 }
 
+const char *getCTypeStr(CType_e type) {
+	return ctype2str[type];
+}
+
 void prettyPrintVarDeclStmt(VarDeclStmt_t *varDecl) {
 	if (indentation == 0) {
 		pprintf("VariableDeclarationStmt:\n");
@@ -1837,7 +1944,7 @@ void prettyPrintVarDeclStmt(VarDeclStmt_t *varDecl) {
 		pprintf("%s VariableDeclarationStmt:\n", AST_BRANCH2);
 	}
 	indentation++;
-	pprintf("%s Type: %s\n", AST_BRANCH1, varDecl->type == INT ? "int" : "void");
+	pprintf("%s Type: %s\n", AST_BRANCH1, getCTypeStr(varDecl->type));
 	pprintf("%s Name: %.*s\n", AST_BRANCH1, (int)varDecl->identifier->len, varDecl->identifier->start);
 	if (varDecl->rhs) {
 		pprintf("%s Initializer: \n", AST_BRANCH1);
@@ -1872,14 +1979,6 @@ void prettyPrintIfStmt(IfStmt_t *ifStmt) {
 		indentation++;
 		prettyPrintStmt((Stmt_t *)&ifStmt->elseStmt);
 		indentation--;
-	}
-	indentation--;
-}
-
-void prettyPrintBlockStmt(BlockStmt_t *blockStmt) {
-	indentation++;
-	for (unsigned i=0; i<blockStmt->stmts.len; ++i) {
-		prettyPrintStmt(blockStmt->stmts.stmts[i]);
 	}
 	indentation--;
 }
@@ -2170,10 +2269,6 @@ void prettyPrintStmt(Stmt_t *stmt) {
 			prettyPrintIfStmt((IfStmt_t *)stmt);
 			break;
 		}
-		case BLOCK: {
-			prettyPrintBlockStmt((BlockStmt_t *)stmt);
-			break;
-		}
 		case EXPR: {
 			prettyPrintExprStmt((ExprStmt_t *)stmt);
 			break;
@@ -2198,6 +2293,82 @@ bool parserCheck(TokenType_e type) {
 		return true;
 	}
 	return false;
+}
+
+bool parserCheckCType(void) {
+	switch (parser.curr->type) {
+		case TOKEN_TYPE_CHAR:
+		case TOKEN_TYPE_SHORT:
+		case TOKEN_TYPE_INT:
+		case TOKEN_TYPE_LONG:
+		case TOKEN_TYPE_UNSIGNED:
+		case TOKEN_TYPE_DOUBLE:
+		case TOKEN_TYPE_FLOAT:
+		case TOKEN_TYPE_VOID: {
+			return true;
+		}
+		default: {
+			return false;
+		}
+	}
+}
+
+CType_e getCType(void) {
+	if (parserCheck(TOKEN_TYPE_UNSIGNED)) {
+		parserConsumeType();
+		if (!parserCheckCType()) {
+			return UINT;
+		} else {
+			CType_e type;
+			switch (parser.curr->type) {
+				case TOKEN_TYPE_CHAR: {
+					type = UCHAR;
+					break;
+				}
+				case TOKEN_TYPE_SHORT: {
+					type = USHORT;
+					break;
+				}
+				case TOKEN_TYPE_INT: {
+					type = UINT;
+					break;
+				}
+				case TOKEN_TYPE_LONG: {
+					type = ULONG;
+					parserConsumeType();
+					if (parserCheck(TOKEN_TYPE_LONG)) {
+						type = ULONGLONG;
+					} else {
+						return type;
+					}
+					break;
+				}
+				default: {
+					COMPTIME_ERROR("PARSER", "[line %d] Invalid unsigned type %s\n", parser.curr->line, tok2str[parser.curr->type]);
+				}
+			}
+			parserConsumeType();
+			return type;
+		}
+	}
+
+	if (parserCheck(TOKEN_TYPE_LONG)) {
+		CType_e type = LONG;
+		parserConsumeType();
+		if (parserCheck(TOKEN_TYPE_LONG)) {
+			type = LONGLONG;
+			parserConsumeType();
+		}
+		return type;
+	}
+
+	return
+	parserCheck(TOKEN_TYPE_CHAR) ? (parserConsumeType(), CHAR) :
+	parserCheck(TOKEN_TYPE_SHORT) ? (parserConsumeType(), SHORT) :
+	parserCheck(TOKEN_TYPE_INT) ? (parserConsumeType(), INT) : 
+	parserCheck(TOKEN_TYPE_DOUBLE) ? (parserConsumeType(), DOUBLE) : 
+	parserCheck(TOKEN_TYPE_FLOAT) ? (parserConsumeType(), FLOAT) : 
+	(parserConsumeType(), VOID);
 }
 
 bool parserIsAtEnd(void) {
@@ -2234,10 +2405,18 @@ void parserConsume(TokenType_e type) {
 }
 
 void parserConsumeType(void) {
-	if (parserCheck(TOKEN_TYPE_INT) || parserCheck(TOKEN_TYPE_VOID)) {
+	if (parserCheck(TOKEN_TYPE_CHAR)  	   ||
+		parserCheck(TOKEN_TYPE_SHORT) 	   ||
+		parserCheck(TOKEN_TYPE_INT) 	   ||
+		parserCheck(TOKEN_TYPE_LONG) 	   ||
+		parserCheck(TOKEN_TYPE_UNSIGNED)   ||
+		parserCheck(TOKEN_TYPE_FLOAT)      ||
+		parserCheck(TOKEN_TYPE_DOUBLE)     ||
+		parserCheck(TOKEN_TYPE_VOID)
+	   ) {
 		parserBump();
 	} else {
-		COMPTIME_ERROR("PARSER", "[line %d] Expected 'INT' or 'VOID' type token but received %s", parser.curr->line, tok2str[parser.curr->type]);
+		COMPTIME_ERROR("PARSER", "[line %d] Expected C type type token but received %s", parser.curr->line, tok2str[parser.curr->type]);
 	}
 }
 
