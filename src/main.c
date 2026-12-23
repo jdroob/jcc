@@ -54,6 +54,7 @@ typedef enum {
 	TOKEN_TYPE_SHORT,
 	TOKEN_TYPE_INT,
 	TOKEN_TYPE_LONG,
+	TOKEN_TYPE_SIGNED,
 	TOKEN_TYPE_UNSIGNED,
 	TOKEN_TYPE_FLOAT,
 	TOKEN_TYPE_DOUBLE,
@@ -116,6 +117,7 @@ const char *tok2str[] = {
     [TOKEN_TYPE_SHORT] = "TOKEN_TYPE_SHORT",
     [TOKEN_TYPE_INT] = "TOKEN_TYPE_INT",
     [TOKEN_TYPE_LONG] = "TOKEN_TYPE_LONG",
+    [TOKEN_TYPE_SIGNED] = "TOKEN_TYPE_SIGNED",
     [TOKEN_TYPE_UNSIGNED] = "TOKEN_TYPE_UNSIGNED",
     [TOKEN_TYPE_FLOAT] = "TOKEN_TYPE_FLOAT",
     [TOKEN_TYPE_DOUBLE] = "TOKEN_TYPE_DOUBLE",
@@ -520,6 +522,9 @@ Token_t nextToken(void) {
 			return checkKeyword("eturn", scanner.curr + 1, TOKEN_RETURN);
 		}
 		case 's': {
+			if (peek() == 'i') {
+				return checkKeyword("igned", scanner.curr + 1, TOKEN_TYPE_SIGNED);
+			}
 			return checkKeyword("hort", scanner.curr + 1, TOKEN_TYPE_SHORT);
 		}
 		case 'u': {
@@ -705,6 +710,10 @@ void printToken(Token_t tok) {
 		}
 		case TOKEN_TYPE_LONG: {
 			printf("[line %d] TOKEN: TOKEN_TYPE_LONG: %.*s\n", tok.line, (int)tok.len, tok.start);
+			break;
+		}
+		case TOKEN_TYPE_SIGNED: {
+			printf("[line %d] TOKEN: TOKEN_TYPE_SIGNED: %.*s\n", tok.line, (int)tok.len, tok.start);
 			break;
 		}
 		case TOKEN_TYPE_UNSIGNED: {
@@ -2301,6 +2310,7 @@ bool parserCheckCType(void) {
 		case TOKEN_TYPE_SHORT:
 		case TOKEN_TYPE_INT:
 		case TOKEN_TYPE_LONG:
+		case TOKEN_TYPE_SIGNED:
 		case TOKEN_TYPE_UNSIGNED:
 		case TOKEN_TYPE_DOUBLE:
 		case TOKEN_TYPE_FLOAT:
@@ -2314,30 +2324,34 @@ bool parserCheckCType(void) {
 }
 
 CType_e getCType(void) {
-	if (parserCheck(TOKEN_TYPE_UNSIGNED)) {
+	if (parserCheck(TOKEN_TYPE_UNSIGNED) || parserCheck(TOKEN_TYPE_SIGNED)) {
+		bool isSigned = parserCheck(TOKEN_TYPE_SIGNED);
 		parserConsumeType();
 		if (!parserCheckCType()) {
+			if (isSigned) {
+				return INT;
+			}
 			return UINT;
 		} else {
 			CType_e type;
 			switch (parser.curr->type) {
 				case TOKEN_TYPE_CHAR: {
-					type = UCHAR;
+					type = isSigned ? CHAR : UCHAR;
 					break;
 				}
 				case TOKEN_TYPE_SHORT: {
-					type = USHORT;
+					type = isSigned ? SHORT: USHORT;
 					break;
 				}
 				case TOKEN_TYPE_INT: {
-					type = UINT;
+					type = isSigned ? INT : UINT;
 					break;
 				}
 				case TOKEN_TYPE_LONG: {
-					type = ULONG;
+					type = isSigned? LONG : ULONG;
 					parserConsumeType();
 					if (parserCheck(TOKEN_TYPE_LONG)) {
-						type = ULONGLONG;
+						type = isSigned ? LONGLONG : ULONGLONG;
 					} else {
 						return type;
 					}
@@ -2409,6 +2423,7 @@ void parserConsumeType(void) {
 		parserCheck(TOKEN_TYPE_SHORT) 	   ||
 		parserCheck(TOKEN_TYPE_INT) 	   ||
 		parserCheck(TOKEN_TYPE_LONG) 	   ||
+		parserCheck(TOKEN_TYPE_SIGNED) 	   ||
 		parserCheck(TOKEN_TYPE_UNSIGNED)   ||
 		parserCheck(TOKEN_TYPE_FLOAT)      ||
 		parserCheck(TOKEN_TYPE_DOUBLE)     ||
