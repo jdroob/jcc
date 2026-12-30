@@ -1,3 +1,6 @@
+// ===================================================================
+// common.h
+// ===================================================================
 #include <stdlib.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -10,22 +13,9 @@
 	exit(EXIT_FAILURE); \
 }
 
-// ======
-// common.h
-size_t srcLen;
-
-// ======
+// ===================================================================
 // argparse.h
-
-static struct option longOptions[] = {
-	{ "lex", no_argument, NULL, 'l' },
-	{ "parse", no_argument, NULL, 'p' },
-	{ "codegen", no_argument, NULL, 'c'},
-	{ "emit-asm", no_argument, NULL, 'S'},
-	{ "retain-pp", no_argument, NULL, 'E'},
-	{ 0, 0, 0, 0 }
-};
-
+// ===================================================================
 typedef enum {
 	JCC_LEX_ONLY,
 	JCC_PARSE_ONLY,
@@ -34,20 +24,14 @@ typedef enum {
 	JCC_FULL
 } JccMode_e;
 
-JccMode_e mode = JCC_FULL;
 #define ONLY_EMITASM (mode == JCC_EMITASM_ONLY)
 #define ONLY_LEX     (mode == JCC_LEX_ONLY)
 #define ONLY_PARSE   (mode == JCC_PARSE_ONLY)
 #define ONLY_CODEGEN (mode == JCC_CODEGEN_ONLY)
-bool retainPreProcessedSource = false;
 
-void usage(void) {
-	printf("usage: jcc <source>.c [--lex] [--parse] [--codegen]\n");
-}
-
-// ======
+// ===================================================================
 // lexer.h
-
+// ===================================================================
 // --- types ---
 typedef enum {
 	TOKEN_TYPE_CHAR,
@@ -112,6 +96,531 @@ typedef enum {
 	TOKEN_TERMINAL
 } TokenType_e;
 
+typedef struct {
+	TokenType_e type;
+	ssize_t len;
+	int line;
+	const char *start;
+} Token_t;
+
+typedef struct {
+	ssize_t len;
+	ssize_t cap;
+	Token_t *tokens;
+} TokenList_t;
+
+typedef struct {
+	int line;
+	bool scanningNum;
+	bool scanningFloat;
+	bool scanningStringOrChar;
+	const char *start;
+	const char *curr;
+	TokenList_t *tokens;
+} Scanner_t;
+
+// ===================================================================
+// parser.h
+// ===================================================================
+/**
+	DA GRAMMA:
+	----------
+
+		<program> ::= <function>* | <struct>* | <enum>* | <varDecl>* ;
+		<function> ::= <type> <identifier> "(" <params> ")" "{" <statement> "}" ;
+		<globalDecl> ::= <type> <identifier> ["=" <expression> ";"] ;
+		<type> ::= "int" | "void" ;
+		<identifer> ::= IDENTIFIER ;
+		<params> ::= (<type> <identifier> ",")* (<type> <identifier>)? ;
+		<statement> ::= returnStmt | ifStmt | varDecl | blockStmt ;
+		<blockStmt> ::= (<statement>)+ ;
+		<returnStmt> ::= "return" <expr> ";" ;
+		<ifStmt> ::= "if" "(" <expr> ")" "{" <statement> "}" ["else" "{" <statement> "}"] ;
+
+		<expr> ::= <comma> ;
+		<comma> ::= <assign> ("," <assign>)* ;
+		<assign> ::= IDENTIFIER "=" <assign> | <ternary> ;
+		<ternary> ::= <logical_or> ("?" <ternary> ":" <ternary>)? ;
+		<logical_or> ::= <logical_and> ("||" <logical_and>)* ;
+		<logical_and> ::= <equality> ("&&" <equality>)* ;
+		<equality> ::= <bitwise> (("==" | "!=") <bitwise>)* ;
+		<bitwise> ::= <comparison> (("&" | "|" | "^") <comparison>)* ;
+		<comparison> ::= <bitshift> ((">" | "<" | ">=" | "<=") <bitshift>)* ;
+		<bitshift> ::= <term> (("<<" | ">>") <term>)* ;
+		<term> ::= <factor> (("+" | "-") <factor>)* ;
+		<factor> ::= <prefix> (("*" | "/" | "%") <prefix>)* ;
+		<prefix> ::= ("++" | "--") (IDENTIFIER | <unary>) | <unary> ;
+		<unary> ::= ("!" | "-" | "~" | "*") <unary> | <postfix> ;
+		<postfix> ::= (IDENTIFIER | <call>) ("++" | "--" | "[" <expr> "]" | "." IDENTIFIER | "->" IDENTIFIER) | <call> ;
+		<call> ::= <primary> ( "(" arguments? ")" ) | <primary> ;
+		<primary> ::= NUMBER | STRING | CHAR | ARRAY_LITERAL | "(" <expr> ")" ;
+
+*/
+
+typedef enum {
+	CHAR,
+	UCHAR,
+	SHORT,
+	USHORT,
+	INT,
+	UINT,
+	LONG,
+	ULONG,
+	LONGLONG,
+	ULONGLONG,
+	FLOAT,
+	DOUBLE,
+	VOID,
+} CType_e;
+
+typedef struct {
+	CType_e type;
+	Token_t identifier;
+} Param_t;
+
+typedef struct {
+	ssize_t len;
+	ssize_t cap;
+	Param_t *params;
+} ParamList_t;
+
+typedef enum {
+	NUMBER,
+	IDENTIFIER,
+	STRING,
+	CHAR_LITERAL,
+	ARRAY_LITERAL,
+	BINOP,
+	TERNOP,
+	UNOP,
+	INDEX_EXPR,
+	MEMBER_ACCESS_EXPR,
+	ASSIGNMENT,
+	CALL,
+	MEANINGLESS
+} ExprType_e;
+
+typedef enum {
+	COMMA,
+	PLUS,
+	MINUS,
+	MULTIPLY,
+	DIVIDE,
+	MODULO,
+	NOT,
+	BITWISE_NOT,
+	LOGICAL_OR,
+	LOGICAL_AND,
+	EQUAL_EQUAL,
+	NOT_EQUAL,
+	BITWISE_AND,
+	BITWISE_OR,
+	BITWISE_XOR,
+	GT,
+	GEQ,
+	LT,
+	LEQ,
+	BITSHIFT_LEFT,
+	BITSHIFT_RIGHT,
+	PRE_INCREMENT,
+	POST_INCREMENT,
+	PRE_DECREMENT,
+	POST_DECREMENT,
+	DEREFERENCE,
+	INDEX,
+	MEMBER_ACCESS,
+	MEMBER_ACCESS_THRU_PTR
+} Operator_e;
+
+// typedef struct Expr_t Expr_t;
+
+typedef struct {
+	ExprType_e type;
+	union {
+		double num;
+		char *str;
+	} val;
+} Expr_t;
+
+typedef struct {
+	Expr_t header;
+	Expr_t *target;
+	Expr_t *rhs;
+} AssignExpr_t;
+
+typedef struct {
+	Expr_t header;
+	Expr_t *L_op;
+	Operator_e op;
+	Expr_t *R_op;
+} BinaryExpr_t;
+
+typedef struct {
+	Expr_t header;
+	Expr_t *condition;
+	Expr_t *thenExpr;
+	Expr_t *elseExpr;
+} TernaryExpr_t;
+
+typedef struct {
+	Expr_t header;
+	Operator_e op;
+	Expr_t *operand;
+} UnaryExpr_t;
+
+typedef struct {
+	Expr_t header;
+	Expr_t *ptr;
+	Expr_t *offset;
+} IndexExpr_t;
+
+typedef struct {
+	Expr_t header;
+	Expr_t *object;
+	Operator_e op;
+	Token_t *identifier;
+} AccessExpr_t;
+
+typedef struct {
+	Expr_t header;
+	// CType  type;		// TODO: add me
+	const Token_t *identifier;
+} IdentifierExpr_t;
+
+typedef enum {
+	FUNC_DEF,
+	RETURN,
+	VAR_DECL,
+	IF,
+	IF_ELSE,
+	EXPR,
+	TERMINAL
+} StmtType_e;
+
+typedef struct Stmt_t Stmt_t;
+typedef struct {
+	ssize_t cap;
+	ssize_t len;
+	struct Stmt_t **stmts;
+} StmtList_t;
+
+struct Stmt_t {
+	StmtType_e type;
+};
+
+typedef struct {
+	Stmt_t stmt;
+	CType_e type;
+	Token_t *identifier;
+	Expr_t *rhs;
+} VarDeclStmt_t;
+
+typedef struct {
+	Stmt_t stmt;
+	Expr_t *expr;
+} ReturnStmt_t;
+
+typedef struct {
+	Stmt_t stmt;
+} TerminalStmt_t;
+
+typedef struct {
+	Stmt_t stmt;
+	Expr_t *ifCond;
+	StmtList_t *thenStmt;
+	StmtList_t *elseStmt;
+} IfStmt_t;
+
+typedef struct {
+	Stmt_t stmt;
+	CType_e returnType;
+	Token_t name;
+	ParamList_t *params;
+	StmtList_t *body;
+} FuncDef_t;
+
+typedef struct {
+	Stmt_t stmt;
+	Expr_t *expr;
+} ExprStmt_t;
+
+typedef struct {
+	unsigned scopeDepth;
+	const Token_t *start;
+	const Token_t *curr;
+	StmtList_t *stmts;
+} Parser_t;
+
+Parser_t parser;
+
+typedef struct ExprList_t ExprList_t;
+typedef struct {
+	Expr_t header;
+	Expr_t *callee;
+	ExprList_t *args;
+} CallExpr_t;
+
+struct ExprList_t {
+	size_t len;
+	size_t capacity;
+	Expr_t **exprs;
+};
+
+typedef struct {
+	Expr_t header;
+	ExprList_t *elements;
+} ArrayLiteral_t;
+
+bool parse(void);
+
+// ===================================================================
+// prettyprint.h
+// ===================================================================
+void prettyPrint(void);
+
+// ===================================================================
+// codegen.h/c
+// ===================================================================
+typedef enum {
+	X86_FUNC_DEF,
+	MOV,
+	RET	
+} InstrType_e;
+
+typedef struct Instr_t Instr_t;
+typedef struct {
+	ssize_t cap;
+	ssize_t len;
+	struct Instr_t **instrs;
+} InstrList_t;
+
+struct Instr_t {
+	InstrType_e type;
+};
+
+typedef enum {
+	IMMEDIATE,
+	REGISTER
+} OperandType_e;
+
+typedef enum {
+	EAX
+} X86_Register_e;
+
+typedef struct {
+	X86_Register_e reg;
+} X86_Register_t;
+
+typedef struct {
+	OperandType_e type;
+	union {
+		unsigned long long imm;
+		X86_Register_t reg;
+	} operand;
+} X86_Operand_t;
+
+typedef struct {
+	Instr_t instr;
+	FuncDef_t *CFuncDef;
+	InstrList_t *instrs;
+} X86_FuncDef_t;
+
+typedef struct {
+	Instr_t instr;
+	// MovType_e type;  // TODO: may need to distinguish based on reg / imm widths, mem vs reg mov's, etc
+	X86_Operand_t dst;
+	X86_Operand_t src;
+} X86_MovInstr_t;
+
+typedef struct {
+	Instr_t instr;
+} X86_RetInstr_t;
+
+typedef struct {
+	const Stmt_t **curr;
+	InstrList_t  *instrs;
+} X86_CodeGenerator_t;
+
+X86_CodeGenerator_t codeGenerator;
+
+// InstrList_t *createInstrList(void) {
+// 	InstrList_t *list = (InstrList_t *)malloc(sizeof(InstrList_t));
+// 	if (!list) {
+// 		perror(": createInstrList::malloc");
+// 		exit(EXIT_FAILURE);
+// 	}
+// 	list->len = -1;
+// 	list->cap = -1;
+// 	list->instrs = NULL;
+// 	return list;
+// }
+
+InstrList_t *createInstrList(void) {
+	InstrList_t *list = (InstrList_t *)malloc(sizeof(InstrList_t));
+	if (!list) {
+		perror(": createInstrList::malloc");
+		exit(EXIT_FAILURE);
+	}
+	list->len = -1;
+	list->cap = -1;
+	list->instrs = NULL;
+	return list;
+}
+
+bool addInstr(InstrList_t *list, Instr_t *instr) {
+	if (list->len >= list->cap) {
+		ssize_t oldCap = list->cap;
+		if (oldCap <= 0) {
+			list->cap = 8;
+			list->len = 0;
+		} else {
+			list->cap *= 2;
+		}
+		Instr_t **instrs = (Instr_t **)realloc(list->instrs, (size_t)list->cap * sizeof(Instr_t *));
+		if (!instrs) {
+			perror(": addStmt::realloc");
+			// exit(EXIT_FAILURE);
+			return false;
+		}
+		list->instrs = instrs;
+	}
+	list->instrs[list->len++] = instr;
+	return true;
+}
+
+void initCodeGenerator(void) {
+	codeGenerator.curr = (const Stmt_t **)parser.stmts->stmts;
+	codeGenerator.instrs = createInstrList();
+}
+
+#define IF_STMT_IS_TYPE(_type) if ((*codeGenerator.curr)->type == _type)
+#define IF_THIS_STMT_IS_TYPE(_typeActual, _typeExpected) if (_typeActual == _typeExpected)
+#define GET_CURR_STMT() *codeGenerator.curr
+bool codeGeneratorCheck(StmtType_e type) {
+	IF_STMT_IS_TYPE(type) {
+		return true;
+	}
+	return false;
+}
+
+bool codeGeneratorIsAtEnd(void) {
+	return (*codeGenerator.curr)->type == TERMINAL;
+}
+
+void codeGeneratorBump(void) {
+	if (!codeGeneratorIsAtEnd()) {
+		codeGenerator.curr++;
+	}
+}
+
+void codeGeneratorConsume(StmtType_e type) {
+	if (codeGeneratorCheck(type)) {
+		codeGeneratorBump();
+	} else {
+		COMPTIME_ERROR("CODE GEN", "Expected stmt type %d", type);
+	}
+}
+
+/**
+	DA X86 GRAMMA:
+	--------------
+
+	<program> ::= <function_definition> ;
+	<function_definition ::= LABEL: <instruction>* ;
+	<instruction> ::= MOV <operand> <operand |
+					  RET
+					  ;
+
+	<operand> ::= IMMEDIATE | X86_REG ;
+
+ */
+
+void X86_function(void);
+bool codegen(void) {
+	initCodeGenerator();
+
+	while (!codeGeneratorCheck(TERMINAL)) {
+		// TODO: account for other declarators
+		if (codeGeneratorCheck(FUNC_DEF)) {
+			X86_function();
+			codeGeneratorConsume(FUNC_DEF);
+		}
+	}
+
+	return true;
+}
+
+X86_FuncDef_t *newX86FuncDef(void) {
+	X86_FuncDef_t *funcDef = (X86_FuncDef_t *)malloc(sizeof(X86_FuncDef_t));
+	funcDef->instr.type = X86_FUNC_DEF;
+	funcDef->CFuncDef = ((FuncDef_t *)GET_CURR_STMT());
+	funcDef->instrs = createInstrList();
+	return funcDef;
+}
+
+X86_MovInstr_t *newX86MovInstr(FuncDef_t *cFuncDef) {
+	ReturnStmt_t *retStmt;
+	for (unsigned i=0; i<cFuncDef->body->len; i++) {
+		if (cFuncDef->body->stmts[i]->type == RETURN) {
+			retStmt = (ReturnStmt_t *)cFuncDef->body->stmts[i];
+			break;
+		}
+		retStmt = NULL;
+	}  // TODO: rethink this
+
+	X86_MovInstr_t *movInstr = (X86_MovInstr_t *)malloc(sizeof(X86_MovInstr_t));
+	movInstr->instr.type = MOV;
+	movInstr->dst.type = REGISTER;
+	movInstr->dst.operand.reg.reg = EAX;
+
+	// TODO: Expand as we move beyond only returning int's
+	if (!retStmt) {
+		movInstr->src.operand.imm = 0;
+	} else {
+		movInstr->src.operand.imm = (unsigned long long)(retStmt->expr->val.num);
+	}
+	return movInstr;
+}
+
+X86_RetInstr_t *newX86RetInstr(void) {
+	X86_RetInstr_t *retInstr = (X86_RetInstr_t *)malloc(sizeof(X86_RetInstr_t));
+	retInstr->instr.type = RET;
+	return retInstr;
+}
+
+void X86_function(void) {
+	X86_FuncDef_t *funcDef = newX86FuncDef();
+	for (unsigned i=0; i<funcDef->CFuncDef->body->len; ++i) {
+		IF_THIS_STMT_IS_TYPE(funcDef->CFuncDef->body->stmts[i]->type, RETURN) {
+			//  mov eax, <retVal>
+			//  ret
+			X86_MovInstr_t *movInstr = newX86MovInstr(funcDef->CFuncDef);
+			addInstr(funcDef->instrs, (Instr_t *)movInstr);
+			X86_RetInstr_t *retInstr = newX86RetInstr();
+			addInstr(funcDef->instrs, (Instr_t *)retInstr);
+		}
+	}
+	addInstr(codeGenerator.instrs, (Instr_t *)funcDef);
+}
+
+// ===================================================================
+// common.c
+// ===================================================================
+size_t srcLen;
+
+// ===================================================================
+// argparse.c
+// ===================================================================
+JccMode_e mode = JCC_FULL;
+bool retainPreProcessedSource = false;
+
+void usage(void) {
+	printf("usage: jcc <source>.c [--lex] [--parse] [--codegen]\n");
+}
+
+// ===================================================================
+// lexer.c
+// ===================================================================
 const char *tok2str[] = {
     [TOKEN_TYPE_CHAR] = "TOKEN_TYPE_CHAR",
     [TOKEN_TYPE_SHORT] = "TOKEN_TYPE_SHORT",
@@ -174,29 +683,6 @@ const char *tok2str[] = {
     [TOKEN_CHAR] = "TOKEN_CHAR",
     [TOKEN_TERMINAL] = "TOKEN_TERMINAL"
 };
-
-typedef struct {
-	TokenType_e type;
-	ssize_t len;
-	int line;
-	const char *start;
-} Token_t;
-
-typedef struct {
-	ssize_t len;
-	ssize_t cap;
-	Token_t *tokens;
-} TokenList_t;
-
-typedef struct {
-	int line;
-	bool scanningNum;
-	bool scanningFloat;
-	bool scanningStringOrChar;
-	const char *start;
-	const char *curr;
-	TokenList_t *tokens;
-} Scanner_t;
 
 // --- scanner state ---
 Scanner_t scanner;
@@ -809,7 +1295,6 @@ void printTokens(void) {
 	}
 }
 
-bool parse(void);
 bool lex(const char *src) {
 	setup(src);
 	while (!isAtEnd()) {
@@ -819,154 +1304,9 @@ bool lex(const char *src) {
 	return true;
 }
 
-// ======
-// preprocessor.h
-void runPreprocessor(const char *src, char *pp) {
-	pp[srcLen] = '\0';
-	strcpy(pp, src); pp[srcLen - 1] = 'i';
-	printf("Going to run: gcc -E -P %s -o %s\n", src, pp);
-	char pp_cmd[2 * srcLen + 16];
-	sprintf(pp_cmd, "gcc -E -P %s -o %s", src, pp);
-	printf("%s\n", pp_cmd);
-	if (system(pp_cmd) < 0) {
-		perror(": system");
-		exit(EXIT_FAILURE);
-	}
-}
-
-// ======
-// compiler.h
-void compile2(const char *pp, char *assembly);
-void compile(const char *pp, char *assembly) {
-	assembly[srcLen] = '\0';
-	strcpy(assembly, pp); assembly[srcLen - 1] = 's';
-	compile2(pp, assembly);
-	char asm_cmd[2 * srcLen + 16];
-	sprintf(asm_cmd, "gcc %s -S -o %s", pp, assembly);
-	printf("%s\n", asm_cmd);
-	if (system(asm_cmd) < 0) {
-		perror(": system");
-		exit(EXIT_FAILURE);
-	}
-	if (!retainPreProcessedSource && remove(pp)) {
-		perror(": remove");
-		exit(EXIT_FAILURE);
-	}
-}
-
-char *readSource(const char *pp) {
-	FILE *fh = fopen(pp, "r");
-	if (!fh) {
-		char src[srcLen + 1];
-		strcpy(src, pp);
-		src[srcLen - 1] = 'c';
-		fprintf(stderr, "Cannot open %s\n", src);
-		exit(EXIT_FAILURE);
-	}
-	fseek(fh, 0, SEEK_END);
-	size_t bytesRead = (size_t)ftell(fh);
-	rewind(fh);
-	char *src = (char *)malloc(bytesRead + 1);
-	fread(src, bytesRead, 1, fh);
-	fclose(fh);
-	src[bytesRead] = '\0';
-	printf("src\n%s\n", src);
-	return src;
-}
-
-void prettyPrint(void);
-void compile2(const char *pp, char *assembly) {
-	assembly[srcLen] = '\0';
-	strcpy(assembly, pp); assembly[srcLen - 1] = 's';
-	// the real compiler
-	char *src = readSource(pp);
-	bool lexrc = lex(src);
-	bool parserc = parse();
-	prettyPrint();	// TODO: implement me + guard me with a cmdline flag
-	free(src);
-	teardown();  // TODO: free AST nodes
-	if (ONLY_LEX) {
-		lexrc ? exit(EXIT_SUCCESS) : exit(EXIT_FAILURE);
-	}
-	if (ONLY_PARSE) {
-		parserc ? exit(EXIT_SUCCESS) : exit(EXIT_FAILURE);
-	}
-}
-
-// ======
-// assembler.h
-void assemble(const char *assembly, char *binary) {
-	if (!ONLY_EMITASM) {
-		binary[srcLen - 2] = '\0';
-		strncpy(binary, assembly, srcLen - 2); 
-		char bin_cmd[2 * srcLen + 8];
-		sprintf(bin_cmd, "gcc %s -o %s", assembly, binary);
-		printf("%s\n", bin_cmd);
-		if (system(bin_cmd) < 0) {
-			perror(": system");
-			exit(EXIT_FAILURE);
-		}
-		if (remove(assembly)) {
-			perror(": remove");
-			exit(EXIT_FAILURE);
-		}
-	}
-}
-
-
-// ======
-// parser.h
-/**
-	DA GRAMMA:
-	----------
-
-		<program> ::= <function>* | <struct>* | <enum>* | <varDecl>* ;
-		<function> ::= <type> <identifier> "(" <params> ")" "{" <statement> "}" ;
-		<globalDecl> ::= <type> <identifier> ["=" <expression> ";"] ;
-		<type> ::= "int" | "void" ;
-		<identifer> ::= IDENTIFIER ;
-		<params> ::= (<type> <identifier> ",")* (<type> <identifier>)? ;
-		<statement> ::= returnStmt | ifStmt | varDecl | blockStmt ;
-		<blockStmt> ::= (<statement>)+ ;
-		<returnStmt> ::= "return" <expr> ";" ;
-		<ifStmt> ::= "if" "(" <expr> ")" "{" <statement> "}" ["else" "{" <statement> "}"] ;
-
-		<expr> ::= <comma> ;
-		<comma> ::= <assign> ("," <assign>)* ;
-		<assign> ::= IDENTIFIER "=" <assign> | <ternary> ;
-		<ternary> ::= <logical_or> ("?" <ternary> ":" <ternary>)? ;
-		<logical_or> ::= <logical_and> ("||" <logical_and>)* ;
-		<logical_and> ::= <equality> ("&&" <equality>)* ;
-		<equality> ::= <bitwise> (("==" | "!=") <bitwise>)* ;
-		<bitwise> ::= <comparison> (("&" | "|" | "^") <comparison>)* ;
-		<comparison> ::= <bitshift> ((">" | "<" | ">=" | "<=") <bitshift>)* ;
-		<bitshift> ::= <term> (("<<" | ">>") <term>)* ;
-		<term> ::= <factor> (("+" | "-") <factor>)* ;
-		<factor> ::= <prefix> (("*" | "/" | "%") <prefix>)* ;
-		<prefix> ::= ("++" | "--") (IDENTIFIER | <unary>) | <unary> ;
-		<unary> ::= ("!" | "-" | "~" | "*") <unary> | <postfix> ;
-		<postfix> ::= (IDENTIFIER | <call>) ("++" | "--" | "[" <expr> "]" | "." IDENTIFIER | "->" IDENTIFIER) | <call> ;
-		<call> ::= <primary> ( "(" arguments? ")" ) | <primary> ;
-		<primary> ::= NUMBER | STRING | CHAR | ARRAY_LITERAL | "(" <expr> ")" ;
-
-*/
-
-typedef enum {
-	CHAR,
-	UCHAR,
-	SHORT,
-	USHORT,
-	INT,
-	UINT,
-	LONG,
-	ULONG,
-	LONGLONG,
-	ULONGLONG,
-	FLOAT,
-	DOUBLE,
-	VOID,
-} CType_e;
-
+// ===================================================================
+// parser.c
+// ===================================================================
 const char *ctype2str[] = {
 	[CHAR] = "char",
 	[UCHAR] = "unsigned char",
@@ -983,181 +1323,153 @@ const char *ctype2str[] = {
 	[VOID] = "void"
 };
 
-typedef struct {
-	CType_e type;
-	Token_t identifier;
-} Param_t;
 
-typedef struct {
-	ssize_t len;
-	ssize_t cap;
-	Param_t *params;
-} ParamList_t;
+// --- token cursor helpers ---
+void parserConsumeType(void);
+bool parserCheck(TokenType_e type) {
+	if (parser.curr->type == type) {
+		return true;
+	}
+	return false;
+}
 
-typedef enum {
-	NUMBER,
-	IDENTIFIER,
-	STRING,
-	CHAR_LITERAL,
-	ARRAY_LITERAL,
-	BINOP,
-	TERNOP,
-	UNOP,
-	INDEX_EXPR,
-	MEMBER_ACCESS_EXPR,
-	ASSIGNMENT,
-	CALL,
-	MEANINGLESS
-} ExprType_e;
+bool parserCheckCType(void) {
+	switch (parser.curr->type) {
+		case TOKEN_TYPE_CHAR:
+		case TOKEN_TYPE_SHORT:
+		case TOKEN_TYPE_INT:
+		case TOKEN_TYPE_LONG:
+		case TOKEN_TYPE_SIGNED:
+		case TOKEN_TYPE_UNSIGNED:
+		case TOKEN_TYPE_DOUBLE:
+		case TOKEN_TYPE_FLOAT:
+		case TOKEN_TYPE_VOID: {
+			return true;
+		}
+		default: {
+			return false;
+		}
+	}
+}
 
-typedef enum {
-	COMMA,
-	PLUS,
-	MINUS,
-	MULTIPLY,
-	DIVIDE,
-	MODULO,
-	NOT,
-	BITWISE_NOT,
-	LOGICAL_OR,
-	LOGICAL_AND,
-	EQUAL_EQUAL,
-	NOT_EQUAL,
-	BITWISE_AND,
-	BITWISE_OR,
-	BITWISE_XOR,
-	GT,
-	GEQ,
-	LT,
-	LEQ,
-	BITSHIFT_LEFT,
-	BITSHIFT_RIGHT,
-	PRE_INCREMENT,
-	POST_INCREMENT,
-	PRE_DECREMENT,
-	POST_DECREMENT,
-	DEREFERENCE,
-	INDEX,
-	MEMBER_ACCESS,
-	MEMBER_ACCESS_THRU_PTR
-} Operator_e;
+CType_e getCType(void) {
+	bool isSigned;
+	if (parserCheck(TOKEN_TYPE_UNSIGNED) || (isSigned = parserCheck(TOKEN_TYPE_SIGNED))) {
+		parserConsumeType();
+		if (!parserCheckCType()) {
+			if (isSigned) {
+				return INT;
+			}
+			return UINT;
+		} else {
+			CType_e type;
+			switch (parser.curr->type) {
+				case TOKEN_TYPE_CHAR: {
+					type = isSigned ? CHAR : UCHAR;
+					break;
+				}
+				case TOKEN_TYPE_SHORT: {
+					type = isSigned ? SHORT: USHORT;
+					break;
+				}
+				case TOKEN_TYPE_INT: {
+					type = isSigned ? INT : UINT;
+					break;
+				}
+				case TOKEN_TYPE_LONG: {
+					type = isSigned? LONG : ULONG;
+					parserConsumeType();
+					if (parserCheck(TOKEN_TYPE_LONG)) {
+						type = isSigned ? LONGLONG : ULONGLONG;
+					} else {
+						return type;
+					}
+					break;
+				}
+				default: {
+					COMPTIME_ERROR("PARSER", "[line %d] Invalid unsigned type %s\n", parser.curr->line, tok2str[parser.curr->type]);
+				}
+			}
+			parserConsumeType();
+			return type;
+		}
+	}
 
-typedef struct Expr_t Expr_t;
-typedef union {
-	double num;
-	char *str;
-} Value_t;
+	if (parserCheck(TOKEN_TYPE_LONG)) {
+		CType_e type = LONG;
+		parserConsumeType();
+		if (parserCheck(TOKEN_TYPE_LONG)) {
+			type = LONGLONG;
+			parserConsumeType();
+		}
+		return type;
+	}
 
-struct Expr_t {
-	ExprType_e type;
-	Value_t val;
-};
+	return
+	parserCheck(TOKEN_TYPE_CHAR) ? (parserConsumeType(), CHAR) :
+	parserCheck(TOKEN_TYPE_SHORT) ? (parserConsumeType(), SHORT) :
+	parserCheck(TOKEN_TYPE_INT) ? (parserConsumeType(), INT) : 
+	parserCheck(TOKEN_TYPE_DOUBLE) ? (parserConsumeType(), DOUBLE) : 
+	parserCheck(TOKEN_TYPE_FLOAT) ? (parserConsumeType(), FLOAT) : 
+	(parserConsumeType(), VOID);
+}
 
-typedef struct {
-	Expr_t header;
-	Expr_t *target;
-	Expr_t *rhs;
-} AssignExpr_t;
+bool parserIsAtEnd(void) {
+	return parser.curr->type == TOKEN_TERMINAL;
+}
 
-typedef struct {
-	Expr_t header;
-	Expr_t *L_op;
-	Operator_e op;
-	Expr_t *R_op;
-} BinaryExpr_t;
+TokenType_e parserPeek(void) {
+	if (!parserIsAtEnd()) {
+		return (*(parser.curr + 1)).type;
+	}
+	return TOKEN_TERMINAL;
+}
 
-typedef struct {
-	Expr_t header;
-	Expr_t *condition;
-	Expr_t *thenExpr;
-	Expr_t *elseExpr;
-} TernaryExpr_t;
+TokenType_e parserPeekN(unsigned N) {
+	if (!parserIsAtEnd()) {
+		return (*(parser.curr + N)).type;
+	}
+	return TOKEN_TERMINAL;
+}
 
-typedef struct {
-	Expr_t header;
-	Operator_e op;
-	Expr_t *operand;
-} UnaryExpr_t;
+void parserBump(void) {
+	if (!parserIsAtEnd()) {
+		parser.curr++;
+	}
+}
 
-typedef struct {
-	Expr_t header;
-	Expr_t *ptr;
-	Expr_t *offset;
-} IndexExpr_t;
+void parserConsume(TokenType_e type) {
+	if (parserCheck(type)) {
+		parserBump();
+	} else {
+		COMPTIME_ERROR("PARSER", "[line %d] Expected token type %s but received %s", parser.curr->line, tok2str[type], tok2str[parser.curr->type]);
+	}
+}
 
-typedef struct {
-	Expr_t header;
-	Expr_t *object;
-	Operator_e op;
-	Token_t *identifier;
-} AccessExpr_t;
+void parserConsumeType(void) {
+	if (parserCheck(TOKEN_TYPE_CHAR)  	   ||
+		parserCheck(TOKEN_TYPE_SHORT) 	   ||
+		parserCheck(TOKEN_TYPE_INT) 	   ||
+		parserCheck(TOKEN_TYPE_LONG) 	   ||
+		parserCheck(TOKEN_TYPE_SIGNED) 	   ||
+		parserCheck(TOKEN_TYPE_UNSIGNED)   ||
+		parserCheck(TOKEN_TYPE_FLOAT)      ||
+		parserCheck(TOKEN_TYPE_DOUBLE)     ||
+		parserCheck(TOKEN_TYPE_VOID)
+	   ) {
+		parserBump();
+	} else {
+		COMPTIME_ERROR("PARSER", "[line %d] Expected C type type token but received %s", parser.curr->line, tok2str[parser.curr->type]);
+	}
+}
 
-typedef struct {
-	Expr_t header;
-	// CType  type;		// TODO: add me
-	const Token_t *identifier;
-} IdentifierExpr_t;
-
-typedef enum {
-	FUNC_DEF,
-	RETURN,
-	VAR_DECL,
-	IF,
-	IF_ELSE,
-	EXPR
-} StmtType_e;
-
-typedef struct Stmt_t Stmt_t;
-typedef struct {
-	ssize_t cap;
-	ssize_t len;
-	struct Stmt_t **stmts;
-} StmtList_t;
-
-struct Stmt_t {
-	StmtType_e type;
-};
-
-typedef struct {
-	Stmt_t stmt;
-	CType_e type;
-	Token_t *identifier;
-	Expr_t *rhs;
-} VarDeclStmt_t;
-
-typedef struct {
-	Stmt_t stmt;
-	Expr_t *expr;
-} ReturnStmt_t;
-
-typedef struct {
-	Stmt_t stmt;
-	Expr_t *ifCond;
-	StmtList_t *thenStmt;
-	StmtList_t *elseStmt;
-} IfStmt_t;
-
-typedef struct {
-	Stmt_t stmt;
-	CType_e returnType;
-	Token_t name;
-	ParamList_t *params;
-	StmtList_t *body;
-} FuncDef_t;
-
-typedef struct {
-	Stmt_t stmt;
-	Expr_t *expr;
-} ExprStmt_t;
-
-typedef struct {
-	unsigned scopeDepth;
-	const Token_t *start;
-	const Token_t *curr;
-	StmtList_t *stmts;
-} Parser_t;
-
-Parser_t parser;
+void parserConsumeStrOrChar(void) {
+	if (parserCheck(TOKEN_STRING) || parserCheck(TOKEN_CHAR)) {
+		parserBump();
+	} else {
+		COMPTIME_ERROR("PARSER", "[line %d] Expected TOKEN_STRING or TOKEN_CHAR but received %s", parser.curr->line, tok2str[parser.curr->type]);
+	}
+}
 
 ParamList_t *createParamList(void) {
 	ParamList_t *list = (ParamList_t *)malloc(sizeof(ParamList_t));
@@ -1226,7 +1538,7 @@ bool addStmt(StmtList_t *list, Stmt_t *stmt) {
 }
 
 void initParser(void) {
-	parser.start = parser.curr = scanner.tokens->tokens;
+	parser.curr = scanner.tokens->tokens;
 	parser.stmts = createStmtList();
 	parser.scopeDepth = 0;
 }
@@ -1265,19 +1577,20 @@ ExprStmt_t *newExprStmt(void) {
 	return exprStmt;
 }
 
+TerminalStmt_t *newTerminalStmt(void) {
+	TerminalStmt_t *terminalStmt = (TerminalStmt_t *)malloc(sizeof(TerminalStmt_t));
+	terminalStmt->stmt.type = TERMINAL;
+	return terminalStmt;	
+}
+
 Expr_t *newExpr(ExprType_e type) {
 	Expr_t *expr = (Expr_t *)malloc(sizeof(Expr_t));
 	expr->type = type;
 	return expr;
 }
 
-bool parserCheck(TokenType_e);
-void parserConsumeType(void);
-void parserConsume(TokenType_e type);
 void params(FuncDef_t *funcDef);
 void body(StmtList_t *stmts);
-bool parserCheckCType(void);
-CType_e getCType(void);
 void function(void) {
 	parser.scopeDepth++;
 	FuncDef_t *funcDef = newFuncDef();
@@ -1305,8 +1618,6 @@ void body(StmtList_t *stmts) {
 	block(stmts);
 }
 
-TokenType_e parserPeek(void);
-TokenType_e parserPeekN(unsigned N);
 bool isGlobalVar(void) {
 	if (parserCheckCType()) {
 		unsigned lookAhead = 1;
@@ -1379,11 +1690,16 @@ void block(StmtList_t *stmts) {
 		} else if (parserCheck(TOKEN_RETURN)) {
 			ReturnStmt_t *returnStmt = newReturnStmt();
 			parserConsume(TOKEN_RETURN);
-			returnStmt->expr = expression();
 			if (parserCheck(TOKEN_SEMICOLON)) {
+				returnStmt->expr = NULL;
 				parserConsume(TOKEN_SEMICOLON);
 			} else {
-				COMPTIME_ERROR("PARSER", "[line %d] Return statement missing semicolon.", parser.curr->line);
+				returnStmt->expr = expression();
+				if (parserCheck(TOKEN_SEMICOLON)) {
+					parserConsume(TOKEN_SEMICOLON);
+				} else {
+					COMPTIME_ERROR("PARSER", "[line %d] Return statement missing semicolon.", parser.curr->line);
+				}
 			}
 			addStmt(stmts, &returnStmt->stmt);
 		} else if (parserCheckCType()) {
@@ -1424,7 +1740,6 @@ void block(StmtList_t *stmts) {
 	parser.scopeDepth--;
 }
 
-TokenType_e parserPeek(void);
 double makeDouble(void);
 #define IS_OPERATOR(op) ( \
 	(op) == TOKEN_PLUS || (op) == TOKEN_MINUS || \
@@ -1692,29 +2007,12 @@ Expr_t *postfix(void) {
 	return expr;
 }
 
-typedef struct ExprList_t ExprList_t;
-typedef struct {
-	Expr_t header;
-	Expr_t *callee;
-	ExprList_t *args;
-} CallExpr_t;
 
 CallExpr_t *newCallExpr(void) {
 	CallExpr_t *callExpr = (CallExpr_t *)malloc(sizeof(CallExpr_t));
 	callExpr->header.type = CALL;
 	return callExpr;
 }
-
-struct ExprList_t {
-	size_t len;
-	size_t capacity;
-	Expr_t **exprs;
-};
-
-typedef struct {
-	Expr_t header;
-	ExprList_t *elements;
-} ArrayLiteral_t;
 
 ExprList_t *createExprList(void) {
 	ExprList_t *exprList = (ExprList_t *)malloc(sizeof(ExprList_t));
@@ -1782,7 +2080,6 @@ char *newStrOrChar(void) {
 	return strOrChar;	
 }
 
-void parserConsumeStrOrChar(void);
 Expr_t *newLiteralExpr(ExprType_e type) {
 	Expr_t *expr = newExpr(type);
 	if (type == NUMBER) {
@@ -1876,7 +2173,6 @@ void params(FuncDef_t *funcDef) {
 	}
 }
 
-bool parserCheck(TokenType_e type);
 bool parse(void) {
 	initParser();
 
@@ -1902,9 +2198,14 @@ bool parse(void) {
 		}
 		// TODO: other top-level productions need to be added (e.g. structs, enums, typedefs)
 	}
+	TerminalStmt_t *terminalStmt = newTerminalStmt();
+	addStmt(parser.stmts, &terminalStmt->stmt);
 	return true;
 }
 
+// ===================================================================
+// prettyprint.c
+// ===================================================================
 #define AST_BRANCH1 "├──"
 #define AST_BRANCH2 "└──"
 unsigned indentation = 0;
@@ -1923,7 +2224,10 @@ unsigned indentation = 0;
 	printf(fmt, ##__VA_ARGS__); \
 }
 
-const char *getCTypeStr(CType_e type);
+const char *getCTypeStr(CType_e type) {
+	return ctype2str[type];
+}
+
 void prettyPrintExpression(Expr_t *);
 void prettyPrintParam(Param_t *param) {
 	pprintf("%s Param: %s %.*s\n", AST_BRANCH1, getCTypeStr(param->type), (int)param->identifier.len, param->identifier.start); // TODO: replace me with a func when too many types for ternary
@@ -1940,10 +2244,6 @@ void prettyPrintFuncDef(FuncDef_t *funcDef) {
 		prettyPrintStmt(funcDef->body->stmts[i]);
 	}
 	indentation--;
-}
-
-const char *getCTypeStr(CType_e type) {
-	return ctype2str[type];
 }
 
 void prettyPrintVarDeclStmt(VarDeclStmt_t *varDecl) {
@@ -2297,153 +2597,192 @@ void prettyPrint(void) {
 	printf("__________________\n\n");
 }
 
-bool parserCheck(TokenType_e type) {
-	if (parser.curr->type == type) {
-		return true;
-	}
-	return false;
-}
-
-bool parserCheckCType(void) {
-	switch (parser.curr->type) {
-		case TOKEN_TYPE_CHAR:
-		case TOKEN_TYPE_SHORT:
-		case TOKEN_TYPE_INT:
-		case TOKEN_TYPE_LONG:
-		case TOKEN_TYPE_SIGNED:
-		case TOKEN_TYPE_UNSIGNED:
-		case TOKEN_TYPE_DOUBLE:
-		case TOKEN_TYPE_FLOAT:
-		case TOKEN_TYPE_VOID: {
-			return true;
+void prettyPrintX86FuncDef(X86_FuncDef_t *funcDef);
+void prettyPrintMovInstr(X86_MovInstr_t *movInstr);
+void prettyPrintRetInstr(X86_RetInstr_t *retInstr);
+void prettyPrintInstr(Instr_t *instr) {
+	switch (instr->type) {
+		case X86_FUNC_DEF: {
+			prettyPrintX86FuncDef((X86_FuncDef_t *)instr);
+			break;	
 		}
-		default: {
-			return false;
+		case MOV: {
+			prettyPrintMovInstr((X86_MovInstr_t *)instr);
+			break;
+		}
+		case RET: {
+			prettyPrintRetInstr((X86_RetInstr_t *)instr);
+			break;
 		}
 	}
 }
 
-CType_e getCType(void) {
-	if (parserCheck(TOKEN_TYPE_UNSIGNED) || parserCheck(TOKEN_TYPE_SIGNED)) {
-		bool isSigned = parserCheck(TOKEN_TYPE_SIGNED);
-		parserConsumeType();
-		if (!parserCheckCType()) {
-			if (isSigned) {
-				return INT;
+void prettyPrintAsm(void) {
+	printf("\nPRETTY PRINTING ASM...\n");
+	printf("__________________\n\n");
+	pprintf("Assembly\n");
+	// pprintf("|\n");
+	for (ssize_t idx=0; idx<codeGenerator.instrs->len; ++idx) {
+		prettyPrintInstr(codeGenerator.instrs->instrs[idx]);	
+	}
+	printf("\nDONE PRETTY PRINTING...\n");
+	printf("__________________\n\n");
+}
+
+void prettyPrintX86FuncDef(X86_FuncDef_t *funcDef) {
+	pprintf("X86 FunctionDef '%.*s'\n", (int)funcDef->CFuncDef->name.len, funcDef->CFuncDef->name.start);
+	indentation++;
+	for (ssize_t i=0; i<funcDef->instrs->len; i++) {
+		prettyPrintInstr(funcDef->instrs->instrs[i]);
+	}
+	indentation--;
+}
+
+void prettyPrintX86Operand(X86_Operand_t operand);
+void prettyPrintMovInstr(X86_MovInstr_t *movInstr) {
+	pprintf("%s MOV:\n", AST_BRANCH1);
+	indentation++;
+	pprintf("%s dst:\n", AST_BRANCH2);
+	prettyPrintX86Operand(movInstr->dst);
+	pprintf("%s src:\n", AST_BRANCH2);
+	prettyPrintX86Operand(movInstr->src);
+	indentation--;
+}
+
+void prettyPrintRetInstr(X86_RetInstr_t *retInstr) {
+	pprintf("%s RET\n", AST_BRANCH1);
+}
+
+void prettyPrintX86Operand(X86_Operand_t operand) {
+	indentation++;
+	switch (operand.type) {
+		case IMMEDIATE: {
+			pprintf("%s IMMEDIATE: %llu\n", AST_BRANCH1, operand.operand.imm);
+			break;
+		}
+		case REGISTER: {
+			switch (operand.operand.reg.reg) {
+				case EAX: {
+					pprintf("%s X86 REGISTER: EAX\n", AST_BRANCH1);
+					break;
+				}
 			}
-			return UINT;
-		} else {
-			CType_e type;
-			switch (parser.curr->type) {
-				case TOKEN_TYPE_CHAR: {
-					type = isSigned ? CHAR : UCHAR;
-					break;
-				}
-				case TOKEN_TYPE_SHORT: {
-					type = isSigned ? SHORT: USHORT;
-					break;
-				}
-				case TOKEN_TYPE_INT: {
-					type = isSigned ? INT : UINT;
-					break;
-				}
-				case TOKEN_TYPE_LONG: {
-					type = isSigned? LONG : ULONG;
-					parserConsumeType();
-					if (parserCheck(TOKEN_TYPE_LONG)) {
-						type = isSigned ? LONGLONG : ULONGLONG;
-					} else {
-						return type;
-					}
-					break;
-				}
-				default: {
-					COMPTIME_ERROR("PARSER", "[line %d] Invalid unsigned type %s\n", parser.curr->line, tok2str[parser.curr->type]);
-				}
-			}
-			parserConsumeType();
-			return type;
+			break;
 		}
 	}
+	indentation--;
+}
 
-	if (parserCheck(TOKEN_TYPE_LONG)) {
-		CType_e type = LONG;
-		parserConsumeType();
-		if (parserCheck(TOKEN_TYPE_LONG)) {
-			type = LONGLONG;
-			parserConsumeType();
+// ===================================================================
+// preprocessor.c
+// ===================================================================
+void runPreprocessor(const char *src, char *pp) {
+	pp[srcLen] = '\0';
+	strcpy(pp, src); pp[srcLen - 1] = 'i';
+	printf("Going to run: gcc -E -P %s -o %s\n", src, pp);
+	char pp_cmd[2 * srcLen + 16];
+	sprintf(pp_cmd, "gcc -E -P %s -o %s", src, pp);
+	printf("%s\n", pp_cmd);
+	if (system(pp_cmd) < 0) {
+		perror(": system");
+		exit(EXIT_FAILURE);
+	}
+}
+
+// ===================================================================
+// compiler.c
+// ===================================================================
+char *readSource(const char *pp) {
+	FILE *fh = fopen(pp, "r");
+	if (!fh) {
+		char src[srcLen + 1];
+		strcpy(src, pp);
+		src[srcLen - 1] = 'c';
+		fprintf(stderr, "Cannot open %s\n", src);
+		exit(EXIT_FAILURE);
+	}
+	fseek(fh, 0, SEEK_END);
+	size_t bytesRead = (size_t)ftell(fh);
+	rewind(fh);
+	char *src = (char *)malloc(bytesRead + 1);
+	fread(src, bytesRead, 1, fh);
+	fclose(fh);
+	src[bytesRead] = '\0';
+	printf("src\n%s\n", src);
+	return src;
+}
+
+void compile2(const char *pp, char *assembly) {
+	assembly[srcLen] = '\0';
+	strcpy(assembly, pp); assembly[srcLen - 1] = 's';
+	// the real compiler
+	char *src = readSource(pp);
+	bool lexrc = lex(src);
+	bool parserc = parse();
+	prettyPrint();	// TODO: add guard me with a cmdline flag
+	bool codegenrc = codegen();
+	prettyPrintAsm();
+	free(src);
+	teardown();  // TODO: free AST / codegen nodes
+	if (ONLY_LEX) {
+		lexrc ? exit(EXIT_SUCCESS) : exit(EXIT_FAILURE);
+	}
+	if (ONLY_PARSE) {
+		parserc ? exit(EXIT_SUCCESS) : exit(EXIT_FAILURE);
+	}
+}
+
+void compile(const char *pp, char *assembly) {
+	assembly[srcLen] = '\0';
+	strcpy(assembly, pp); assembly[srcLen - 1] = 's';
+	compile2(pp, assembly);
+	char asm_cmd[2 * srcLen + 16];
+	sprintf(asm_cmd, "gcc %s -S -o %s", pp, assembly);
+	printf("%s\n", asm_cmd);
+	if (system(asm_cmd) < 0) {
+		perror(": system");
+		exit(EXIT_FAILURE);
+	}
+	if (!retainPreProcessedSource && remove(pp)) {
+		perror(": remove");
+		exit(EXIT_FAILURE);
+	}
+}
+
+
+// ===================================================================
+// assembler.c
+// ===================================================================
+void assemble(const char *assembly, char *binary) {
+	if (!ONLY_EMITASM) {
+		binary[srcLen - 2] = '\0';
+		strncpy(binary, assembly, srcLen - 2); 
+		char bin_cmd[2 * srcLen + 8];
+		sprintf(bin_cmd, "gcc %s -o %s", assembly, binary);
+		printf("%s\n", bin_cmd);
+		if (system(bin_cmd) < 0) {
+			perror(": system");
+			exit(EXIT_FAILURE);
 		}
-		return type;
-	}
-
-	return
-	parserCheck(TOKEN_TYPE_CHAR) ? (parserConsumeType(), CHAR) :
-	parserCheck(TOKEN_TYPE_SHORT) ? (parserConsumeType(), SHORT) :
-	parserCheck(TOKEN_TYPE_INT) ? (parserConsumeType(), INT) : 
-	parserCheck(TOKEN_TYPE_DOUBLE) ? (parserConsumeType(), DOUBLE) : 
-	parserCheck(TOKEN_TYPE_FLOAT) ? (parserConsumeType(), FLOAT) : 
-	(parserConsumeType(), VOID);
-}
-
-bool parserIsAtEnd(void) {
-	return parser.curr->type == TOKEN_TERMINAL;
-}
-
-TokenType_e parserPeek(void) {
-	if (!parserIsAtEnd()) {
-		return (*(parser.curr + 1)).type;
-	}
-	return TOKEN_TERMINAL;
-}
-
-TokenType_e parserPeekN(unsigned N) {
-	if (!parserIsAtEnd()) {
-		return (*(parser.curr + N)).type;
-	}
-	return TOKEN_TERMINAL;
-}
-
-void parserBump(void) {
-	if (!parserIsAtEnd()) {
-		parser.start++;
-		parser.curr++;
+		if (remove(assembly)) {
+			perror(": remove");
+			exit(EXIT_FAILURE);
+		}
 	}
 }
 
-void parserConsume(TokenType_e type) {
-	if (parserCheck(type)) {
-		parserBump();
-	} else {
-		COMPTIME_ERROR("PARSER", "[line %d] Expected token type %s but received %s", parser.curr->line, tok2str[type], tok2str[parser.curr->type]);
-	}
-}
+// ===================================================================
+// main.c
+// ===================================================================
+static struct option longOptions[] = {
+	{ "lex", no_argument, NULL, 'l' },
+	{ "parse", no_argument, NULL, 'p' },
+	{ "codegen", no_argument, NULL, 'c'},
+	{ "emit-asm", no_argument, NULL, 'S'},
+	{ "retain-pp", no_argument, NULL, 'E'},
+	{ 0, 0, 0, 0 }
+};
 
-void parserConsumeType(void) {
-	if (parserCheck(TOKEN_TYPE_CHAR)  	   ||
-		parserCheck(TOKEN_TYPE_SHORT) 	   ||
-		parserCheck(TOKEN_TYPE_INT) 	   ||
-		parserCheck(TOKEN_TYPE_LONG) 	   ||
-		parserCheck(TOKEN_TYPE_SIGNED) 	   ||
-		parserCheck(TOKEN_TYPE_UNSIGNED)   ||
-		parserCheck(TOKEN_TYPE_FLOAT)      ||
-		parserCheck(TOKEN_TYPE_DOUBLE)     ||
-		parserCheck(TOKEN_TYPE_VOID)
-	   ) {
-		parserBump();
-	} else {
-		COMPTIME_ERROR("PARSER", "[line %d] Expected C type type token but received %s", parser.curr->line, tok2str[parser.curr->type]);
-	}
-}
-
-void parserConsumeStrOrChar(void) {
-	if (parserCheck(TOKEN_STRING) || parserCheck(TOKEN_CHAR)) {
-		parserBump();
-	} else {
-		COMPTIME_ERROR("PARSER", "[line %d] Expected TOKEN_STRING or TOKEN_CHAR but received %s", parser.curr->line, tok2str[parser.curr->type]);
-	}
-}
-// ======
-// driver
 int main(int argc, char *argv[]) {
 	/**
 	 * This is the entry point to the compiler *driver*
