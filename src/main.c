@@ -2216,12 +2216,23 @@ unsigned indentation = 0;
 	} \
 } while (0)
 
+#define PFP_INDENT(fout) do { \
+	for (unsigned i=0; i<indentation; i++) { \
+		fprintf(fout, "  "); \
+	} \
+} while (0)
+
 #define pprintf(fmt, ...) { \
 	putchar ('|'); \
 	putchar (' '); \
 	putchar (' '); \
 	PP_INDENT; \
 	printf(fmt, ##__VA_ARGS__); \
+}
+
+#define pfprintf(fout, fmt, ...) { \
+	PFP_INDENT(fout); \
+	fprintf(fout, fmt, ##__VA_ARGS__); \
 }
 
 const char *getCTypeStr(CType_e type) {
@@ -2673,6 +2684,91 @@ void prettyPrintX86Operand(X86_Operand_t operand) {
 	indentation--;
 }
 
+
+void writeX86FuncDef(FILE *fout, X86_FuncDef_t *funcDef);
+void writeMovInstr(FILE *fout, X86_MovInstr_t *movInstr);
+void writeRetInstr(FILE *fout, X86_RetInstr_t *retInstr);
+void writeInstr(FILE *fout, Instr_t *instr) {
+	switch (instr->type) {
+		case X86_FUNC_DEF: {
+			writeX86FuncDef(fout, (X86_FuncDef_t *)instr);
+			break;	
+		}
+		case MOV: {
+			writeMovInstr(fout, (X86_MovInstr_t *)instr);
+			break;
+		}
+		case RET: {
+			writeRetInstr(fout, (X86_RetInstr_t *)instr);
+			break;
+		}
+	}
+}
+
+void writeX86FuncDef(FILE *fout, X86_FuncDef_t *funcDef) {
+	indentation++;
+	pfprintf(fout, ".globl %.*s\n", (int)funcDef->CFuncDef->name.len, funcDef->CFuncDef->name.start);
+	indentation--;
+	pfprintf(fout, "%.*s:\n", (int)funcDef->CFuncDef->name.len, funcDef->CFuncDef->name.start);
+	indentation++;
+	for (ssize_t i=0; i<funcDef->instrs->len; i++) {
+		writeInstr(fout, funcDef->instrs->instrs[i]);
+	}
+	indentation--;
+}
+
+void writeX86Operand(FILE *fout, X86_Operand_t operand);
+void writeMovInstr(FILE *fout, X86_MovInstr_t *movInstr) {
+	pfprintf(fout, "mov");
+	writeX86Operand(fout, movInstr->src);
+	fprintf(fout, ",");
+	writeX86Operand(fout, movInstr->dst);
+	pfprintf(fout,"\n");
+}
+
+void writeRetInstr(FILE *fout, X86_RetInstr_t *retInstr) {
+	pfprintf(fout, "ret\n");
+}
+
+void writeX86Operand(FILE *fout, X86_Operand_t operand) {
+	switch (operand.type) {
+		case IMMEDIATE: {
+			fprintf(fout, " $%llu", operand.operand.imm);
+			break;
+		}
+		case REGISTER: {
+			switch (operand.operand.reg.reg) {
+				case EAX: {
+					fprintf(fout, " %%eax");
+					break;
+				}
+			}
+			break;
+		}
+	}
+}
+
+void writeAsm(const char *pp) {
+	size_t johnsAsmFileNameLen = srcLen + 2;
+	char johnsAssembly[johnsAsmFileNameLen];
+	johnsAssembly[johnsAsmFileNameLen] = '\0';
+	strcpy(johnsAssembly, pp); 
+	johnsAssembly[johnsAsmFileNameLen - 3] = 'j';
+	johnsAssembly[johnsAsmFileNameLen - 2] = '.';
+	johnsAssembly[johnsAsmFileNameLen - 1] = 's';
+
+	FILE *codeGeneratorOut = fopen(johnsAssembly, "w");
+
+	// TODO: write the actual asm
+	for (ssize_t idx=0; idx<codeGenerator.instrs->len; ++idx) {
+		writeInstr(codeGeneratorOut, codeGenerator.instrs->instrs[idx]);	
+	}
+
+	#ifdef __linux__
+		pfprintf(codeGeneratorOut, ".section .note.GNU-stack,\"\",@progbits\n");
+	#endif
+}
+
 // ===================================================================
 // preprocessor.c
 // ===================================================================
@@ -2722,6 +2818,7 @@ void compile2(const char *pp, char *assembly) {
 	prettyPrint();	// TODO: add guard me with a cmdline flag
 	bool codegenrc = codegen();
 	prettyPrintAsm();
+	writeAsm(pp);
 	free(src);
 	teardown();  // TODO: free AST / codegen nodes
 	if (ONLY_LEX) {
@@ -2730,19 +2827,22 @@ void compile2(const char *pp, char *assembly) {
 	if (ONLY_PARSE) {
 		parserc ? exit(EXIT_SUCCESS) : exit(EXIT_FAILURE);
 	}
+	if (ONLY_CODEGEN) {
+		codegenrc ? exit(EXIT_SUCCESS) : exit(EXIT_FAILURE);
+	}
 }
 
 void compile(const char *pp, char *assembly) {
 	assembly[srcLen] = '\0';
 	strcpy(assembly, pp); assembly[srcLen - 1] = 's';
-	compile2(pp, assembly);
-	char asm_cmd[2 * srcLen + 16];
-	sprintf(asm_cmd, "gcc %s -S -o %s", pp, assembly);
+	char asm_cmd[2 * srcLen + 16 + 56];
+	sprintf(asm_cmd, "gcc %s -O -S -o %s -fno-asynchronous-unwind-tables -fcf-protection=none", pp, assembly);
 	printf("%s\n", asm_cmd);
 	if (system(asm_cmd) < 0) {
 		perror(": system");
 		exit(EXIT_FAILURE);
 	}
+	compile2(pp, assembly);
 	if (!retainPreProcessedSource && remove(pp)) {
 		perror(": remove");
 		exit(EXIT_FAILURE);
